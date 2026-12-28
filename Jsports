@@ -1,0 +1,1613 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link id="dynamicManifest" rel="manifest" href="data:application/manifest+json,%7B%22name%22%3A%22jubu%20Live%20Scoreboard%22%2C%22short_name%22%3A%22Jubu%20Live%22%2C%22display%22%3A%22fullscreen%22%2C%22orientation%22%3A%22landscape%22%2C%22start_url%22%3A%22.%22%2C%22background_color%22%3A%22%23000000%22%2C%22theme_color%22%3A%22%23000000%22%7D">
+  <title>jubu — Live Cricket Scoreboard</title>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    :root {
+      --accent: #facc15;
+      --cam-zoom: 1;
+      --cam-bright: 1.05;
+      --cam-contrast: 1.1;
+      --cam-sat: 1.2;
+    }
+
+    html, body {
+      width: 100%; height: 100%; margin: 0; overflow: hidden;
+      background: #000; color: #fff;
+      font-family: Arial, "Noto Sans Bengali", sans-serif;
+    }
+
+    #camera {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      object-fit: cover;
+      transform: scale(var(--cam-zoom));
+      filter: brightness(var(--cam-bright)) contrast(var(--cam-contrast)) saturate(var(--cam-sat));
+    }
+
+    #fsToggleBtn {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 360;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(250, 204, 21, 0.7);
+      background: rgba(9, 19, 34, 0.88);
+      color: #fde047;
+      font: 700 12px/1 Arial, "Noto Sans Bengali", sans-serif;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .22s ease;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+    }
+    #fsToggleBtn.show {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .broadcast-corner-logo {
+      position: fixed;
+      z-index: 65;
+      pointer-events: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      object-fit: contain;
+      filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.72));
+      transition: width .12s ease, height .12s ease, left .12s ease, top .12s ease;
+    }
+    #cornerLogoLeft { left: 2%; top: 2%; width: 64px; height: 64px; }
+    #cornerLogoRight { left: 76%; top: 2%; width: 182px; height: 96px; }
+
+    #liveMicOffBadge {
+      position: fixed; top: 10px; left: 12px; z-index: 320;
+      display: none; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 999px;
+      background: rgba(220, 38, 38, 0.92); color: #fff;
+      border: 1px solid rgba(255,255,255,0.25);
+      font: 800 11px/1 Arial, sans-serif; letter-spacing: .5px;
+      box-shadow: 0 6px 18px rgba(220,38,38,0.45);
+    }
+    #liveMicOffBadge.active { display: inline-flex; }
+
+    #themeMenu { position: fixed; top: 10px; right: 12px; z-index: 300; font: 600 13px/1.4 Arial, "Noto Sans Bengali", sans-serif; }
+    #themeMenu summary, #themePanel { background: #091322f0; color: #f8fafc; border: 1px solid #facc1555; border-radius: 8px; box-shadow: 0 6px 20px #0009; }
+    #themeMenu summary { list-style: none; width: max-content; margin-left: auto; padding: 5px 12px; cursor: pointer; user-select: none; }
+    #themeMenu summary::-webkit-details-marker { display: none; }
+    #themePanel { width: 272px; padding: 8px; margin-top: 5px; }
+    #themeChoices { max-height: 50vh; overflow: auto; }
+    #themePanel button { width: 100%; margin: 2px 0; padding: 8px 10px; border: 0; border-radius: 5px; text-align: left; cursor: pointer; background: #ffffff12; color: #f8fafc; font: inherit; transition: background .15s; }
+    #themePanel button:hover { background: #ffffff24; }
+    #themePanel button[aria-pressed="true"] { background: #facc15; color: #0f172a; font-weight: 800; }
+    #connectionNote { display: block; padding: 6px 3px 0; color: #cbd5e1; }
+
+    #screenFx {
+      position: fixed; inset: 0; z-index: 40; pointer-events: none; opacity: 0;
+      --sfx: #dc2626;
+      background: radial-gradient(ellipse at center, transparent 50%, var(--sfx) 130%);
+    }
+    #screenFx.go { animation: screenPulse 1.4s ease-out; }
+    @keyframes screenPulse { 0% { opacity: 0; } 15% { opacity: .9; } 100% { opacity: 0; } }
+
+    #mainScoreboard {
+      position: fixed; z-index: 50; left: 50%;
+      bottom: calc(var(--bottom, 12px) + env(safe-area-inset-bottom, 0px));
+      width: 1150px;
+      --scale-x: var(--display-scale, 1);
+      --scale-y: var(--display-scale, 1);
+      transform: translateX(-50%) scale(var(--scale-x), var(--scale-y));
+      transform-origin: center bottom;
+      font-family: "Arial Black", Arial, "Noto Sans Bengali", sans-serif;
+      font-weight: 900;
+      --navy: #07172b; --red: #b91c1c; --red-end: #5c101e; --gold: #e2c174; --score-gold: #fde047;
+      --t-bat-bg: #991b1b; --t-bowl-bg: #b45309; --t-score-bg: #070d1a; --t-status-bg: #0f172a;
+      --t-side-bg: #0f766e; --t-text: #f8fafc; --t-muted: #e2e8f0; --t-accent: #facc15; --t-border: #e2c174;
+      --t-pri: #1d4ed8; --t-pri-l: #60a5fa; --t-pri-d: #1e3a8a; --t-pri-dd: #0f172a;
+      --t-sec: #9f1239; --t-sec-l: #fb7185; --t-sec-d: #881337; --t-sec-dd: #4c0519;
+      --t-cen: #0f172a; --t-cen-l: #334155; --t-cen-d: #090d16; --t-cen-dd: #020617;
+      --t-st: #f59e0b; --t-st-l: #fde047; --t-st-d: #b45309; --t-st-dd: #78350f;
+      --fx-four: #2563eb; --fx-six: #f59e0b; --fx-wicket: #e11d48;
+    }
+
+    .board-stack { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .board-stack.shake { animation: boardShake .55s cubic-bezier(.36,.07,.19,.97); }
+    @keyframes boardShake {
+      10%, 90% { transform: translateX(-2px); }
+      20%, 80% { transform: translateX(5px); }
+      30%, 50%, 70% { transform: translateX(-9px) rotate(-.4deg); }
+      40%, 60% { transform: translateX(9px) rotate(.4deg); }
+    }
+
+    #outBanner {
+      position: relative; overflow: hidden;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 8px 18px; min-width: 540px; max-width: 980px;
+      border-radius: 8px; border: 2px solid var(--t-accent);
+      background: linear-gradient(90deg, #7f1d1d 0%, #991b1b 45%, #0f172a 100%);
+      color: #fff; box-shadow: 0 10px 26px #000c;
+      transform-origin: center bottom;
+      animation: outPopIn .5s cubic-bezier(.22,1,.36,1) forwards;
+    }
+    #outBanner::after {
+      content: ""; position: absolute; inset: 0;
+      background: linear-gradient(105deg, transparent 35%, #ffffff55 50%, transparent 65%);
+      transform: translateX(-120%);
+      animation: sheenOnce 1.1s .4s ease-out forwards;
+      pointer-events: none;
+    }
+    #outBanner.hiding { animation: outFadeOut .32s ease-in forwards; }
+    @keyframes outPopIn {
+      0% { opacity: 0; transform: translateY(20px) scale(.85) rotateX(60deg); }
+      70% { opacity: 1; transform: translateY(-4px) scale(1.03); }
+      100% { opacity: 1; transform: none; }
+    }
+    @keyframes outFadeOut { to { opacity: 0; transform: translateY(-10px) scale(.95); } }
+    @keyframes sheenOnce { to { transform: translateX(120%); } }
+    .out-tag { padding: 3px 9px; border-radius: 4px; background: #facc15; color: #0f172a; font-size: 13px; letter-spacing: .6px; white-space: nowrap; animation: tagBlink 1s steps(2) 3; }
+    @keyframes tagBlink { 50% { background: #fff; } }
+    .out-name { font-size: 20px; color: #fde047; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+    .out-stats { display: flex; align-items: center; gap: 10px; font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .out-pill { padding: 3px 8px; border-radius: 5px; background: #02061799; border: 1px solid #facc1544; }
+    .out-pill b { color: var(--t-accent); }
+
+    #boundaryBanner {
+      position: relative;
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      padding: 8px 16px; min-width: 640px; max-width: 1040px;
+      border-radius: 11px; border: 2px solid #fbbf24;
+      background: linear-gradient(90deg, #1e1005 0%, #9a3412 55%, #1e1005 100%);
+      color: #fff; box-shadow: 0 12px 30px #000d, 0 0 28px #fbbf2466;
+      overflow: hidden; isolation: isolate;
+      --bd-main: #fbbf24; --bd-soft: #fde047; --bd-deep: #ea580c;
+      animation: bdBounceIn .65s cubic-bezier(.2,.9,.3,1.4) both;
+    }
+    #boundaryBanner.four {
+      border-color: #3b82f6;
+      background: linear-gradient(90deg, #071430 0%, #1e3a8a 55%, #071430 100%);
+      box-shadow: 0 12px 30px #000d, 0 0 28px #3b82f666;
+      --bd-main: #3b82f6; --bd-soft: #93c5fd; --bd-deep: #1d4ed8;
+    }
+    #boundaryBanner.hiding { animation: bdFadeOut .35s ease-in forwards; }
+    @keyframes bdBounceIn {
+      0% { opacity: 0; transform: translateY(-50px) scale(.7) rotateX(60deg); }
+      55% { opacity: 1; transform: translateY(6px) scale(1.04) rotateX(-4deg); }
+      75% { transform: translateY(-3px) scale(.99) rotateX(2deg); }
+      100% { opacity: 1; transform: none; }
+    }
+    @keyframes bdFadeOut { to { opacity: 0; transform: translateY(-22px) scale(.92); } }
+    #boundaryBanner::before {
+      content: ""; position: absolute; inset: 0;
+      background: linear-gradient(108deg, transparent 32%, #ffffff88 50%, transparent 68%);
+      transform: translateX(-130%);
+      animation: bdSheen 1.4s .3s ease-out forwards;
+      pointer-events: none; z-index: 5;
+    }
+    @keyframes bdSheen { to { transform: translateX(130%); } }
+    .bd-glow {
+      position: absolute; inset: 0; z-index: 0; pointer-events: none;
+      background: radial-gradient(ellipse at 50% 130%, #fbbf2455, transparent 70%);
+      animation: bdGlow 1.6s ease-in-out infinite alternate;
+    }
+    #boundaryBanner.four .bd-glow { background: radial-gradient(ellipse at 50% 130%, #3b82f655, transparent 70%); }
+    @keyframes bdGlow { from { opacity: .55; } to { opacity: 1; } }
+    .bd-left { position: relative; z-index: 2; display: flex; align-items: center; gap: 8px; flex: none; }
+    .bd-tag {
+      display: inline-block; padding: 5px 13px; border-radius: 6px;
+      font-size: 15px; letter-spacing: 1.2px; font-weight: 900; color: #0f172a;
+      background: linear-gradient(135deg, #fde047, #f59e0b);
+      box-shadow: 0 0 16px #fbbf2499, inset 0 -2px 0 #00000022;
+      animation: bdTagPulse .6s ease-in-out infinite alternate;
+    }
+    #boundaryBanner.four .bd-tag {
+      background: linear-gradient(135deg, #93c5fd, #2563eb); color: #fff;
+      box-shadow: 0 0 16px #3b82f699, inset 0 -2px 0 #00000022;
+    }
+    @keyframes bdTagPulse { from { transform: scale(1) rotate(-1deg); } to { transform: scale(1.07) rotate(1deg); } }
+    .bd-crown { font-size: 22px; color: var(--bd-main); text-shadow: 0 0 10px var(--bd-main), 0 0 22px var(--bd-soft); animation: bdCrownSpin 2.4s linear infinite; }
+    @keyframes bdCrownSpin { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(180deg) scale(1.15); } 100% { transform: rotate(360deg) scale(1); } }
+    .bd-center { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; flex: 1 1 auto; }
+    .bd-name {
+      font-size: 21px; font-weight: 900; letter-spacing: .4px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+      color: var(--bd-soft);
+      text-shadow: 0 0 8px var(--bd-main), 0 0 18px var(--bd-deep), 0 0 32px rgba(234,88,12,.55);
+      animation: bdNameGlow 1.2s ease-in-out infinite alternate;
+    }
+    #boundaryBanner.four .bd-name { text-shadow: 0 0 8px #3b82f6, 0 0 18px #2563eb, 0 0 32px rgba(29,78,216,.6); }
+    @keyframes bdNameGlow { from { filter: brightness(1); } to { filter: brightness(1.3); } }
+    .bd-label { font-size: 10px; letter-spacing: 3px; text-transform: uppercase; color: var(--bd-main); opacity: .95; font-weight: 700; }
+    .bd-stats { position: relative; z-index: 2; display: flex; align-items: center; gap: 6px; flex: none; }
+    .bd-pill {
+      display: flex; flex-direction: column; align-items: center;
+      min-width: 48px; padding: 4px 10px; border-radius: 7px;
+      background: #02061799; border: 1px solid #fbbf2444;
+      animation: bdPillIn .55s cubic-bezier(.2,.9,.3,1.4) both;
+    }
+    #boundaryBanner.four .bd-pill { border-color: #3b82f644; }
+    .bd-pill:nth-child(2) { animation-delay: .08s; }
+    .bd-pill:nth-child(3) { animation-delay: .16s; }
+    .bd-pill:nth-child(4) { animation-delay: .24s; }
+    .bd-pill:nth-child(5) { animation-delay: .32s; }
+    @keyframes bdPillIn { from { opacity: 0; transform: translateY(-12px) scale(.75); } to { opacity: 1; transform: none; } }
+    .bd-k { font-size: 9px; letter-spacing: .8px; text-transform: uppercase; color: var(--bd-main); font-weight: 700; }
+    #boundaryBanner.four .bd-k { color: #93c5fd; }
+    .bd-pill b { font-size: 16px; line-height: 1.1; color: #fff; font-variant-numeric: tabular-nums; }
+    .bd-pill.bd-fours b { color: #60a5fa; text-shadow: 0 0 10px #3b82f6; }
+    .bd-pill.bd-sixes b { color: #fbbf24; text-shadow: 0 0 10px #f59e0b; }
+
+    .primary .center-col, .modern .center-col, .theme3 .center-col, .theme5 .center-col, .theme6 .center-col { display: contents; }
+    .scoreboard-row {
+      position: relative; isolation: isolate; width: 100%;
+      display: grid; align-items: stretch;
+      grid-template-columns: 82px minmax(0,2.55fr) minmax(0,2.45fr) minmax(0,2.8fr) minmax(0,2.2fr) 82px;
+      height: 110px;
+      border: 2px solid var(--t-border);
+      box-shadow: 0 12px 30px #000b;
+    }
+    .unit { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    .c1 { --i: 0; } .c2 { --i: 1; } .c3 { --i: 2; } .c4 { --i: 3; } .c5 { --i: 4; } .c6 { --i: 5; }
+    .plate, .wing-flag, .pointer, .modern-only, #topStatusBar, .svg-theme5, .svg-theme6 { display: none; }
+    .c1, .c6 { background: var(--t-side-bg); }
+    .logo-cell img { width: 64px; height: 50px; object-fit: contain; filter: drop-shadow(0 2px 4px #000a); }
+    .c2 { padding: 0 12px; border-left: 1.5px solid #ffffff38; background: var(--t-bat-bg); color: var(--t-text); }
+    .bat-lines, .bowl-lines { flex: 1; min-width: 0; }
+    .bat-lines { display: grid; gap: 6px; }
+    .player { display: grid; align-items: baseline; grid-template-columns: minmax(0,1fr) auto auto; gap: 6px; font-size: 22px; line-height: 1.15; text-shadow: 0 2px 4px #020617e6; }
+    .player.on-strike { color: var(--t-accent); }
+    .name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .player b, .player small, .bow-top b, .overs-box { font-variant-numeric: tabular-nums; }
+    .player small { font-size: .75em; color: var(--t-muted); }
+    .player small::before, .bow-overs::before { content: "("; }
+    .player small::after, .bow-overs::after { content: ")"; }
+
+    .c3 { flex-direction: column; justify-content: space-between; padding: 6px 10px; background: var(--t-score-bg); color: var(--t-text); border-inline: 2px solid var(--t-border); }
+    .meta { display: flex; align-items: baseline; justify-content: center; gap: 6px; width: 100%; min-width: 0; white-space: nowrap; }
+    #matchType, #teamVs, #inningsLine { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #matchType { color: var(--t-accent); font-size: 10px; letter-spacing: .8px; text-transform: uppercase; }
+    #teamVs { font-size: 11px; color: #e2e8f0; }
+    .score-box { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding: 3px 8px; border-radius: 7px; border: 1px solid #facc1555; background: linear-gradient(90deg,#facc1524,#ffffff0d,#facc1524); white-space: nowrap; }
+    #teamShort { padding: 3px 6px; border-radius: 4px; color: #0f172a; background: var(--t-accent); font-size: 13px; }
+    #score { font-size: 38px; line-height: 1; color: #ffffff; text-shadow: 0 2px 6px #000; }
+    .overs-box { padding: 4px 6px; border: 1px solid #facc1566; border-radius: 5px; background: #020617cc; color: var(--t-accent); font-size: 12px; }
+    #limit { font-size: inherit; color: #cbd5e1; }
+    #limit::before { content: " / "; }
+    #inningsLine { width: 100%; color: #fde047; text-align: center; font-size: 12px; }
+
+    .c4 { padding: 6px 12px; background: var(--t-status-bg); color: #f8fafc; text-align: center; }
+    #c4Text { display: block; width: 100%; overflow-wrap: anywhere; font-size: 19px; line-height: 1.15; text-shadow: 0 2px 4px #020617cc; }
+
+    .c5 { padding: 0 12px; border-left: 1.5px solid #ffffff38; color: var(--t-text); background: var(--t-bowl-bg); }
+    .bow-top { display: flex; align-items: baseline; gap: 5px; font-size: 19px; white-space: nowrap; text-shadow: 0 2px 4px #020617d9; }
+    .bow-top .name { flex: 1; }
+    .bow-overs { font-size: .78em; color: #fef3c7; }
+
+    .dots { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 23px; margin-top: 6px; }
+    .dot { display: grid; place-items: center; width: 23px; height: 23px; border-radius: 5px; border: 1.5px solid #ffffff55; background: #02061799; color: #f8fafc; font: 900 13px/1 Arial, sans-serif; animation: dotPop .35s ease-out both; }
+    @keyframes dotPop { from { transform: scale(.4); opacity: 0; } }
+    .dot.four { color: #fff; background: #2563eb; border-color: #93c5fd; }
+    .dot.six { color: #0f172a; background: #facc15; border-color: #fef08a; }
+    .dot.out { color: #fff; background: #e11d48; border-color: #fda4af; }
+    .dot.empty { display: none; }
+
+    .modern .scoreboard-row {
+      height: 110px; border: 0; box-shadow: none;
+      grid-template-columns: minmax(0,1.05fr) minmax(0,1fr) minmax(0,1.05fr);
+      grid-template-rows: minmax(0,1fr) 30px;
+      filter: drop-shadow(0 10px 20px rgba(2, 6, 23, 0.85));
+      --cut: polygon(3% 0,97% 0,100% 10%,96.2% 84%,98% 100%, 2% 100%,3.8% 84%,0 10%);
+    }
+    .modern .scoreboard-row::before { content: ""; position: absolute; inset: 5px 0; z-index: 0; background: linear-gradient(180deg, #1e293b 0%, #07172b 100%); border-block: 2px solid var(--gold); }
+    .modern .plate { display: block; position: relative; z-index: 1; grid-area: 1 / 2 / 3 / 3; margin-inline: -5px; background: linear-gradient(180deg, #fef08a, var(--gold), #a16207); clip-path: var(--cut); }
+    .modern .plate::after { content: ""; position: absolute; inset: 1.5px; clip-path: var(--cut); background: linear-gradient(165deg,#991b1b 0%,#4c0519 100%); }
+    .modern .c1, .modern .c6, .modern #inningsLine, .modern #teamVs, .modern .primary-only { display: none; }
+    .modern .modern-only { display: inline; }
+    .modern .c2, .modern .c3, .modern .c4, .modern .c5 { z-index: 2; border: 0; background: transparent; color: #f8fafc; font-family: "Arial Narrow", Arial, "Noto Sans Bengali", sans-serif; }
+    .modern .c2 { grid-area: 1 / 1 / 3 / 2; gap: 12px; padding: 8px 19px 8px 39px; }
+    .modern .c3 { grid-area: 1 / 2 / 2 / 3; justify-content: center; gap: 3px; padding: 8px 16px 0; }
+    .modern .c4 { grid-area: 2 / 2 / 3 / 3; margin: 0 17px; padding: 1px 5px 3px; border-top: 1px solid #facc1570; }
+    .modern .c5 { grid-area: 1 / 3 / 3 / 4; gap: 12px; padding: 8px 39px 8px 19px; }
+    .modern .wing::before, .modern .wing::after { content: "✧"; position: absolute; top: 50%; left: -13px; transform: translateY(-50%); color: var(--gold); font: 52px/1 Georgia, serif; opacity: .75; pointer-events: none; }
+    .modern .wing::after { transform: translateY(-50%) rotate(45deg); }
+    .modern .c5::before, .modern .c5::after { left: auto; right: -13px; }
+    .modern .wing-flag { display: block; flex: 0 0 auto; width: 36px; height: 25px; object-fit: contain; border-radius: 3px; filter: drop-shadow(0 2px 4px #000a); }
+    .modern .player { grid-template-columns: 8px minmax(0,1fr) 3ch 2.5ch; gap: 5px; color: #f8fafc; font-size: 16.5px; text-shadow: 0 2px 4px rgba(2, 6, 23, 0.9); }
+    .modern .player b { text-align: right; font-size: 20px; color: #ffffff; }
+    .modern .player small { font-size: 12px; color: #cbd5e1; text-align: center; }
+    .modern .player small::before, .modern .player small::after, .modern .bow-overs::before, .modern .bow-overs::after { content: none; }
+    .modern .pointer { display: block; visibility: hidden; align-self: center; font-size: 11px; color: #facc15; text-shadow: 0 1px 3px #000; }
+    .modern .on-strike .pointer { visibility: visible; }
+    .modern .on-strike .name, .modern .on-strike b { color: #fde047; }
+    .modern #matchType { color: #fde68a; font-size: 10px; letter-spacing: 1.8px; }
+    .modern .score-box { width: auto; max-width: 100%; padding: 0; gap: 9px; justify-content: center; align-items: baseline; background: none; border: 0; }
+    .modern #teamShort { padding: 0; background: none; color: #ffffff; font-size: 21px; text-shadow: 0 2px 4px #000; }
+    .modern #score { color: #fde047; font-size: 46px; font-weight: 900; text-shadow: 0 2px 8px #000; }
+    .modern .overs-box { padding: 0; border: 0; background: none; color: #f8fafc; font-size: 20px; }
+    .modern #limit { color: #e2e8f0; font-size: 10px; }
+    .modern #limit::before { content: "("; }
+    .modern #limit::after { content: ")"; }
+    .modern #c4Text { font-size: 12px; line-height: 1.08; letter-spacing: .8px; color: #fef08a; text-transform: uppercase; text-shadow: 0 1px 3px #000; }
+    .modern .bow-top { justify-content: flex-start; gap: 6px; font-size: 16.5px; text-shadow: 0 2px 4px rgba(2, 6, 23, 0.9); }
+    .modern .bow-top .name { flex: 0 1 auto; }
+    .modern .bow-top b { font-size: 20px; color: #fde047; }
+    .modern .bow-overs { color: #cbd5e1; font-size: 13px; }
+    .modern .dots { justify-content: flex-start; gap: 5px; margin-top: 10px; }
+    .modern .dot { width: 22px; height: 22px; border-radius: 50%; color: #f8fafc; background: #02061766; border: 1.5px solid #cbd5e1; font-size: 12px; }
+    .modern .dot.four { color: #fff; background: #2563eb; border-color: #93c5fd; }
+    .modern .dot.six { color: #0f172a; background: #facc15; border-color: #fef08a; }
+    .modern .dot.out { color: #fff; background: #e11d48; border-color: #fda4af; }
+    .modern .dot.empty { display: grid; opacity: .35; border-style: dashed; background: transparent; }
+
+    .theme3 .board-stack { gap: 0; }
+    .theme3 #topStatusBar {
+      position: relative; z-index: 3;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      width: 640px; height: 32px; padding: 0 50px;
+      background: linear-gradient(180deg, #1e293b, #020617);
+      color: #facc15;
+      clip-path: polygon(24px 0, calc(100% - 24px) 0, 100% 100%, 0 100%);
+      font-size: 13px; letter-spacing: 1.2px; text-transform: uppercase;
+      text-shadow: 0 1px 3px #000;
+    }
+    .theme3 #topStatusBar::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: #f43f5e; box-shadow: 0 0 10px #f43f5e; animation: livePulse 1.2s ease-in-out infinite; }
+    .theme3 #topStatusBar::after { content: ""; position: absolute; left: 24px; right: 24px; top: 0; height: 2px; background: linear-gradient(90deg, transparent, #facc15, transparent); }
+    @keyframes livePulse { 50% { transform: scale(.55); opacity: .5; } }
+    .theme3 #topStatusBar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .theme3 .scoreboard-row { height: 96px; border: 0; box-shadow: none; background: transparent; grid-template-columns: minmax(0,1fr) 330px minmax(0,1fr); filter: drop-shadow(0 12px 22px rgba(2, 6, 23, 0.85)); }
+    .theme3 .scoreboard-row::after { content: ""; position: absolute; left: 30px; right: 30px; bottom: -5px; height: 5px; background: linear-gradient(90deg, transparent, #facc15 20%, #facc15 80%, transparent); }
+    .theme3 .c1, .theme3 .c4, .theme3 .c6, .theme3 .primary-only, .theme3 #teamVs { display: none; }
+    .theme3 .modern-only { display: inline; }
+    .theme3 .unit::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 40%, #ffffff2b 50%, transparent 60%); transform: translateX(-130%); animation: sheenLoop 7s ease-in-out infinite; }
+    .theme3 .c3::after { animation-delay: .25s; }
+    .theme3 .c2::after { animation-delay: .5s; }
+    @keyframes sheenLoop { 0%, 70% { transform: translateX(-130%); } 90%, 100% { transform: translateX(130%); } }
+    .theme3 .pointer { display: block; visibility: hidden; font-size: 11px; color: #facc15; text-shadow: 0 1px 3px #000; }
+    .theme3 .on-strike .pointer { visibility: visible; }
+    .theme3 .on-strike .name, .theme3 .on-strike b { color: #fde047; }
+    .theme3 .wing-flag { display: block; width: 36px; height: 25px; object-fit: contain; flex: 0 0 auto; border-radius: 3px; box-shadow: 0 0 0 2px #facc1588; }
+    .theme3 .c5 { order: 1; border: 0; gap: 12px; padding: 8px 26px 8px 48px; color: #f8fafc; background: linear-gradient(180deg, #9f1239 0%, #4c0519 100%); clip-path: polygon(0 0, 100% 0, 100% 100%, 34px 100%); box-shadow: inset 0 3px 0 #facc15; }
+    .theme3 .bow-top { justify-content: flex-start; gap: 7px; font-size: 17px; text-shadow: 0 2px 4px #000c; }
+    .theme3 .bow-top .name { flex: 0 1 auto; }
+    .theme3 .bow-top b { font-size: 21px; color: #fde047; }
+    .theme3 .bow-overs { color: #fecdd3; font-size: 13px; }
+    .theme3 .dots { justify-content: flex-start; gap: 5px; margin-top: 7px; }
+    .theme3 .dot { width: 22px; height: 22px; border-radius: 4px; transform: skewX(-10deg); background: #02061799; color: #f8fafc; border: 1.5px solid #ffffff70; font-size: 12px; }
+    .theme3 .dot.four { background: #2563eb; border-color: #93c5fd; }
+    .theme3 .dot.six { background: #facc15; color: #0f172a; border-color: #fef08a; }
+    .theme3 .dot.out { background: #e11d48; border-color: #fda4af; }
+    .theme3 .dot.empty { display: grid; opacity: .35; border-style: dashed; }
+    .theme3 .c3 { order: 2; border: 0; padding: 6px 16px; color: #f8fafc; background: radial-gradient(ellipse at 50% -10%, #1e3a8a, #020617 85%); box-shadow: inset 3px 0 0 #facc15, inset -3px 0 0 #facc15, inset 0 3px 0 #facc15; }
+    .theme3 #matchType { letter-spacing: 2px; color: #fde047; }
+    .theme3 .score-box { justify-content: center; gap: 10px; border-color: #facc1544; background: #02061780; }
+    .theme3 #score { font-size: 40px; color: #ffffff; text-shadow: 0 2px 8px #000; }
+    .theme3 #teamShort { background: #facc15; color: #0f172a; }
+    .theme3 .overs-box { color: #fde047; border-color: #facc1555; }
+    .theme3 #inningsLine { display: block; color: #fde047; font-size: 12px; }
+    .theme3 .c2 { order: 3; border: 0; gap: 12px; padding: 8px 48px 8px 26px; color: #f8fafc; background: linear-gradient(180deg, #1d4ed8 0%, #0f172a 100%); clip-path: polygon(0 0, 100% 0, calc(100% - 34px) 100%, 0 100%); box-shadow: inset 0 3px 0 #facc15; }
+    .theme3 .player { grid-template-columns: 10px minmax(0,1fr) 3ch 2.8ch; gap: 6px; font-size: 17px; text-shadow: 0 2px 4px #000c; }
+    .theme3 .player b { text-align: right; font-size: 20px; color: #ffffff; }
+    .theme3 .player small { font-size: 12px; color: #cbd5e1; text-align: center; }
+    .theme3 .player small::before, .theme3 .player small::after, .theme3 .bow-overs::before, .theme3 .bow-overs::after { content: none; }
+
+    .theme5 .scoreboard-row { height: 116px; border: 0; background: transparent; box-shadow: none; grid-template-columns: minmax(0,1fr) 340px minmax(0,1fr); grid-template-rows: 36px 66px 14px; filter: drop-shadow(0 10px 22px rgba(2, 6, 23, 0.85)); }
+    .theme5 .plate, .theme6 .plate { display: block; position: absolute; inset: 0; z-index: 1; margin: 0; background: none; clip-path: none; pointer-events: none; }
+    .theme5 .plate::after, .theme6 .plate::after { display: none; }
+    .theme5 .svg-theme5, .theme6 .svg-theme6 { display: block; width: 100%; height: 100%; }
+    .theme5 .c1, .theme5 .c6, .theme5 #inningsLine, .theme5 #teamVs, .theme5 .primary-only, .theme5 .meta { display: none; }
+    .theme5 .modern-only { display: inline; }
+    .theme5 .c2, .theme5 .c3, .theme5 .c4, .theme5 .c5 { z-index: 2; border: 0; background: transparent; font-family: "Arial Narrow", Arial, "Noto Sans Bengali", sans-serif; }
+    .theme5 .c4 { grid-area: 1 / 2 / 2 / 3; padding: 4px 28px 2px; }
+    .theme5 #c4Text { font-size: 12px; line-height: 1.1; letter-spacing: .9px; color: #0f172a; text-transform: uppercase; text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65); font-weight: 900; }
+    .theme5 .c3 { grid-area: 2 / 2 / 3 / 3; justify-content: center; padding: 0 38px 8px; }
+    .theme5 .score-box { width: auto; max-width: 100%; padding: 0; gap: 8px; justify-content: center; align-items: baseline; background: none; border: 0; }
+    .theme5 #teamShort { padding: 0; background: none; color: #facc15; font-size: 19px; text-shadow: 0 2px 4px #000; }
+    .theme5 #score { color: #ffffff; font-size: 36px; font-weight: 900; text-shadow: 0 2px 6px #000c; }
+    .theme5 .overs-box { padding: 0; border: 0; background: none; color: #e2e8f0; font-size: 16px; }
+    .theme5 #limit { color: #94a3b8; font-size: 10px; }
+    .theme5 #limit::before { content: "("; }
+    .theme5 #limit::after { content: ")"; }
+    .theme5 .c2 { grid-area: 1 / 1 / 3 / 2; padding: 20px 14px 4px 64px; gap: 12px; }
+    .theme5 .wing-flag { display: block; flex: 0 0 auto; width: 38px; height: 26px; object-fit: contain; border-radius: 3px; filter: drop-shadow(0 2px 4px #0009); }
+    .theme5 .bat-lines { gap: 4px; }
+    .theme5 .player { grid-template-columns: 10px minmax(0,1fr) 3ch 2.6ch; gap: 5px; color: #f8fafc; font-size: 16.5px; text-shadow: 0 2px 4px rgba(2, 6, 23, 0.92); }
+    .theme5 .player.on-strike { color: #fde047; }
+    .theme5 .pointer { display: block; visibility: hidden; align-self: center; font-size: 11px; color: #facc15; text-shadow: 0 1px 3px #000; }
+    .theme5 .on-strike .pointer { visibility: visible; }
+    .theme5 .player b { text-align: right; font-size: 20px; }
+    .theme5 .player small { font-size: 12px; color: #cbd5e1; text-align: center; }
+    .theme5 .player small::before, .theme5 .player small::after, .theme5 .bow-overs::before, .theme5 .bow-overs::after { content: none; }
+    .theme5 .c5 { grid-area: 1 / 3 / 3 / 4; flex-direction: row-reverse; padding: 20px 64px 4px 14px; gap: 12px; }
+    .theme5 .bow-top { justify-content: flex-start; gap: 7px; font-size: 16.5px; color: #f8fafc; text-shadow: 0 2px 4px rgba(2, 6, 23, 0.92); }
+    .theme5 .bow-top .name { flex: 0 1 auto; }
+    .theme5 .bow-top b { font-size: 20px; color: #fde047; }
+    .theme5 .bow-overs { color: #cbd5e1; font-size: 13px; }
+    .theme5 .dots { justify-content: flex-start; gap: 5px; margin-top: 6px; }
+    .theme5 .dot { width: 21px; height: 21px; border-radius: 50%; color: #f8fafc; background: #02061799; border: 1.5px solid #e2e8f0; font-size: 11.5px; }
+    .theme5 .dot.four { background: #2563eb; color: #fff; border-color: #93c5fd; }
+    .theme5 .dot.six { background: #facc15; color: #0f172a; border-color: #fef08a; }
+    .theme5 .dot.out { background: #e11d48; color: #fff; border-color: #fda4af; }
+    .theme5 .dot.empty { display: grid; opacity: .38; border-style: dashed; background: transparent; }
+
+    .theme6 .scoreboard-row {
+      height: 108px; border: 0; background: transparent; box-shadow: none;
+      grid-template-columns: minmax(0,1fr) 264px minmax(0,1fr);
+      grid-template-rows: 35px 65px 8px;
+      filter: drop-shadow(0 10px 20px rgba(2, 6, 23, 0.75));
+    }
+    .theme6 .c1, .theme6 .c6, .theme6 #inningsLine, .theme6 #teamVs, .theme6 .primary-only { display: none; }
+    .theme6 .modern-only { display: inline; }
+    .theme6 .c2, .theme6 .c3, .theme6 .c4, .theme6 .c5 { z-index: 2; border: 0; background: transparent; font-family: "Arial Narrow", Arial, "Noto Sans Bengali", sans-serif; }
+    .theme6 .c4 { grid-area: 1 / 2 / 2 / 3; margin-inline: -72px; padding: 7px 26px 0; }
+    .theme6 #c4Text { font-size: 12px; line-height: 1.1; letter-spacing: 1px; color: #0f172a; text-transform: uppercase; text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65); }
+    .theme6 .c3 { grid-area: 2 / 2 / 3 / 3; justify-content: center; gap: 2px; padding: 2px 18px 4px; }
+    .theme6 #matchType { color: #e2e8f0; font-size: 9.5px; letter-spacing: 1.4px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
+    .theme6 .score-box { width: auto; max-width: 100%; padding: 0; gap: 7px; justify-content: center; align-items: baseline; background: none; border: 0; }
+    .theme6 #teamShort { padding: 0; background: none; color: #facc15; font-size: 18px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); }
+    .theme6 #score { color: #ffffff; font-size: 35px; font-weight: 900; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9); }
+    .theme6 .overs-box { padding: 0; border: 0; background: none; color: #f8fafc; font-size: 15px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
+    .theme6 #limit { color: #cbd5e1; font-size: 10px; }
+    .theme6 #limit::before { content: "("; }
+    .theme6 #limit::after { content: ")"; }
+    .theme6 .c2 { grid-area: 2 / 1 / 3 / 2; padding: 4px 20px 4px 36px; gap: 16px; }
+    .theme6 .wing-flag { display: block; flex: 0 0 auto; width: 34px; height: 24px; object-fit: contain; border-radius: 2px; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.65)); }
+    .theme6 .bat-lines { gap: 3px; padding-left: 0; }
+    .theme6 .player { grid-template-columns: 10px minmax(0,1fr) 3ch 2.6ch; gap: 5px; font-size: 16.5px; font-weight: 900; color: #f8fafc; }
+    .theme6 .pointer { display: block; visibility: hidden; align-self: center; font-size: 11px; color: #facc15; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
+    .theme6 .on-strike .pointer { visibility: visible; }
+    .theme6 .player small { font-size: 12px; text-align: center; }
+    .theme6 .player small::before, .theme6 .player small::after, .theme6 .bow-overs::before, .theme6 .bow-overs::after { content: none; }
+    .theme6 .c5 { grid-area: 2 / 3 / 3 / 4; flex-direction: row-reverse; padding: 4px 36px 4px 20px; gap: 16px; }
+    .theme6 .bowl-lines { padding-right: 0; }
+    .theme6 .bow-top { justify-content: flex-start; gap: 7px; font-size: 16.5px; font-weight: 900; color: #f8fafc; }
+    .theme6 .bow-top .name { flex: 0 1 auto; }
+    .theme6 .bow-overs { font-size: 12.5px; }
+    .theme6 .bat-lines, .theme6 .bowl-lines { position: static; padding: 0; border-radius: 0; background: transparent; border: 0; box-shadow: none; overflow: visible; }
+    .theme6 .bat-lines::before, .theme6 .bat-lines::after, .theme6 .bowl-lines::before, .theme6 .bowl-lines::after { content: none; display: none; }
+    .theme6 .player .name, .theme6 .bow-top .name, .theme6 .player b, .theme6 .bow-top b { color: #f8fafc; -webkit-text-stroke: 0; text-shadow: 0 2px 4px rgba(2, 6, 23, 0.92), 0 0 1px rgba(0, 0, 0, 0.95); animation: none; filter: none; }
+    .theme6 .player small, .theme6 .bow-overs { color: #e2e8f0; -webkit-text-stroke: 0; text-shadow: 0 1px 3px rgba(2, 6, 23, 0.9); animation: none; filter: none; }
+    .theme6 .on-strike .name, .theme6 .on-strike b { color: #fde047; text-decoration: none; }
+    .theme6 .dots { justify-content: flex-start; gap: 5px; margin-top: 5px; }
+    .theme6 .dot { width: 20px; height: 20px; border-radius: 50%; color: #0f172a; background: rgba(248, 250, 252, 0.94); border: 1.5px solid rgba(15, 23, 42, 0.55); font-size: 11px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); }
+    .theme6 .dot.four { background: #2563eb; color: #fff; border-color: #93c5fd; }
+    .theme6 .dot.six { background: #059669; color: #fff; border-color: #6ee7b7; }
+    .theme6 .dot.out { background: #e11d48; color: #fff; border-color: #fda4af; }
+    .theme6 .dot.empty { display: grid; opacity: .45; border-style: dashed; background: rgba(255, 255, 255, 0.28); box-shadow: none; }
+
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    .anim-in.primary .unit { animation: riseIn .6s cubic-bezier(.2,.9,.3,1.25) both; animation-delay: calc(var(--i, 0) * 90ms); }
+    @keyframes riseIn { from { opacity: 0; transform: translateY(70px) scaleY(.4); } to { opacity: 1; transform: none; } }
+    .anim-in.modern .scoreboard-row { animation: wipeOpen .9s cubic-bezier(.7,0,.2,1) both; }
+    @keyframes wipeOpen { from { clip-path: inset(0 50% 0 50%); } to { clip-path: inset(-60px -90px -60px -90px); } }
+    .anim-in.modern .c2, .anim-in.modern .c5 { animation: fadeUp .5s .6s both; }
+    .anim-in.modern .c3 { animation: zoomPop .55s .35s cubic-bezier(.2,1.4,.4,1) both; }
+    @keyframes zoomPop { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: none; } }
+    .anim-in.theme3 .c5 { animation: slideFromL .65s .1s cubic-bezier(.2,.9,.25,1.1) both; }
+    .anim-in.theme3 .c2 { animation: slideFromR .65s .1s cubic-bezier(.2,.9,.25,1.1) both; }
+    .anim-in.theme3 .c3 { animation: spinIn .7s cubic-bezier(.2,.9,.3,1.2) both; }
+    .anim-in.theme3 #topStatusBar { animation: dropDown .5s .7s cubic-bezier(.2,.9,.3,1.3) both; }
+    @keyframes slideFromL { from { opacity: 0; transform: translateX(-110%); } to { opacity: 1; transform: none; } }
+    @keyframes slideFromR { from { opacity: 0; transform: translateX(110%); } to { opacity: 1; transform: none; } }
+    @keyframes spinIn { from { opacity: 0; transform: perspective(500px) rotateY(90deg) scale(.6); } to { opacity: 1; transform: none; } }
+    @keyframes dropDown { from { opacity: 0; transform: translateY(100%) scaleX(.3); } to { opacity: 1; transform: none; } }
+    .anim-in.theme5 .scoreboard-row { animation: hullOpen .85s cubic-bezier(.2,.9,.25,1.15) both; }
+    .anim-in.theme5 .c2, .anim-in.theme5 .c5, .anim-in.theme5 .c3, .anim-in.theme5 .c4 { animation: fadeUp .5s .65s both; }
+    @keyframes hullOpen { 0% { opacity: 0; transform: scaleX(.04) scaleY(.5); } 50% { opacity: 1; transform: scaleX(.04) scaleY(1); } 100% { transform: none; } }
+    .anim-in.theme6 .scoreboard-row { animation: glitchIn .9s linear both; }
+    .anim-in.theme6 .c2, .anim-in.theme6 .c5 { animation: fadeIn .4s .75s both; }
+    @keyframes glitchIn {
+      0% { opacity: 0; transform: translateX(-50px); clip-path: inset(45% 0 45% 0); }
+      15% { opacity: 1; transform: translateX(25px); clip-path: inset(10% 0 60% 0); }
+      30% { transform: translateX(-15px); clip-path: inset(55% 0 5% 0); }
+      45% { transform: translateX(10px); clip-path: inset(20% 0 30% 0); }
+      60% { transform: translateX(-5px); clip-path: inset(0 0 0 0); }
+      75% { transform: translateX(3px); }
+      100% { opacity: 1; transform: none; clip-path: inset(-40px -40px -40px -40px); }
+    }
+
+    #flash { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; overflow: hidden; pointer-events: none; --fx: #2563eb; --fx2: #020617; background: radial-gradient(ellipse at center, var(--fx) 0%, var(--fx2) 80%); animation: fxOpen .38s cubic-bezier(.2,.9,.3,1) both; }
+    #flash > * { grid-area: 1 / 1; }
+    @keyframes fxOpen { from { clip-path: inset(0 50% 0 50%); filter: brightness(2.5); } to { clip-path: inset(0 0 0 0); filter: none; } }
+    #flash.fx-four { --fx: var(--fx-four); --fx2: #020617; }
+    #flash.fx-six { --fx: var(--fx-six); --fx2: #2e0a4f; }
+    #flash.fx-wicket { --fx: var(--fx-wicket); --fx2: #0a0a0a; }
+    #flash.fx-nb { --fx: #7c3aed; --fx2: #1e1b4b; }
+    #flash.fx-free { --fx: #16a34a; --fx2: #052e16; }
+    .modern #flash { inset: 4px 0; border-block: 2px solid var(--gold); }
+    .theme3 #flash { inset: 0; clip-path: polygon(0 0, 100% 0, calc(100% - 34px) 100%, 34px 100%); animation: none; }
+    .theme5 #flash { inset: 4px 22px 14px; border-radius: 0 0 80px 80px; border: 2px solid var(--t-st-l); }
+    .theme6 #flash { inset: 7px 20px 8px; border-radius: 14px; border: 2px solid #ffffff; }
+    .fx-rays { position: absolute; left: 50%; top: 50%; width: 1500px; height: 1500px; margin: -750px 0 0 -750px; opacity: 0; }
+    .fx-six .fx-rays { opacity: 1; background: repeating-conic-gradient(from 0deg, #ffffff38 0deg 5deg, transparent 5deg 15deg); animation: raySpin 5s linear infinite; }
+    .fx-four .fx-rays { opacity: .6; background: repeating-linear-gradient(115deg, #ffffff26 0 14px, transparent 14px 46px); animation: stripeMove .7s linear infinite; }
+    .fx-wicket .fx-rays { opacity: 1; background: repeating-linear-gradient(-45deg, #00000059 0 18px, transparent 18px 36px); animation: stripeMove .5s linear infinite; }
+    .fx-nb .fx-rays, .fx-free .fx-rays { opacity: .5; background: repeating-linear-gradient(90deg, #ffffff1a 0 2px, transparent 2px 22px); animation: stripeMove 1s linear infinite; }
+    @keyframes raySpin { to { transform: rotate(360deg); } }
+    @keyframes stripeMove { from { background-position: 0 0; } to { background-position: 92px 0; } }
+    .fx-ring { position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; border: 3px solid #fff; animation: ringOut 1s ease-out both; }
+    .fx-ring.r2 { animation-delay: .22s; border-color: var(--fx); }
+    @keyframes ringOut { from { transform: scale(.2); opacity: 1; } to { transform: scale(16); opacity: 0; } }
+    .fx-shine { position: absolute; inset: 0; z-index: 4; background: linear-gradient(100deg, transparent 35%, #ffffffa0 50%, transparent 65%); transform: translateX(-120%); animation: shineSweep 1s .45s ease-out both; }
+    @keyframes shineSweep { to { transform: translateX(120%); } }
+    .fx-wrap { position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; line-height: 1; }
+    .fx-text { display: flex; font-size: 54px; letter-spacing: 4px; color: #fff; font-style: italic; text-shadow: 0 3px 0 #0007, 0 0 26px var(--fx); }
+    .fx-text .ch { display: inline-block; animation: chIn .55s cubic-bezier(.2,1.4,.4,1) both; animation-delay: calc(var(--d) * 55ms); }
+    .fx-sub { margin-top: 5px; font-size: 13px; letter-spacing: 7px; color: #fff; opacity: .95; animation: subIn .45s .5s both; text-shadow: 0 1px 3px #000; }
+    @keyframes chIn { from { opacity: 0; transform: translateY(70%) scale(.2) rotate(-20deg); } to { opacity: 1; transform: none; } }
+    @keyframes subIn { from { opacity: 0; letter-spacing: 22px; } to { opacity: .95; letter-spacing: 7px; } }
+    .fx-four .fx-text .ch { animation-name: chFour; animation-timing-function: cubic-bezier(.15,.9,.3,1.15); }
+    @keyframes chFour { from { opacity: 0; transform: translateX(160px) skewX(-30deg); } to { opacity: 1; transform: none; } }
+    .fx-six .fx-text { font-size: 64px; color: #fff8dc; text-shadow: 0 3px 0 #7c2d12, 0 0 30px #fde047, 0 0 60px var(--fx); animation: sixPulse .5s 1s ease-in-out infinite alternate; }
+    .fx-six .fx-text .ch { animation-name: chSix; animation-duration: .6s; }
+    @keyframes chSix { 0% { opacity: 0; transform: scale(3.5) translateY(-25%); filter: blur(8px); } 60% { opacity: 1; transform: scale(.88); filter: blur(0); } 100% { transform: none; } }
+    @keyframes sixPulse { to { transform: scale(1.08); } }
+    .fx-wicket .fx-text { text-shadow: 3px 0 #22d3ee, -3px 0 #f43f5e, 0 4px 0 #000; animation: glitchShake .28s .75s steps(3) 4; }
+    .fx-wicket .fx-text .ch { animation-name: chWicket; animation-duration: .6s; }
+    @keyframes chWicket { 0% { opacity: 0; transform: translateY(-120%) rotate(30deg); } 55% { opacity: 1; transform: translateY(12%) rotate(-6deg); } 100% { transform: none; } }
+    @keyframes glitchShake { 0% { transform: translate(0); } 33% { transform: translate(-4px, 2px) skewX(8deg); } 66% { transform: translate(4px, -2px) skewX(-8deg); } 100% { transform: translate(0); } }
+    .fx-parts { position: absolute; inset: 0; z-index: 2; }
+    .fx-parts .pt { position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; border-radius: 2px; background: var(--c); box-shadow: 0 0 6px var(--c); animation: burst 1.2s cubic-bezier(.1,.8,.3,1) both; animation-delay: var(--dl); }
+    .fx-parts .pt:nth-child(3n) { border-radius: 50%; width: 7px; height: 7px; }
+    .fx-parts .pt:nth-child(4n) { width: 14px; height: 4px; }
+    @keyframes burst { 0% { transform: translate(-50%,-50%) scale(0) rotate(0); opacity: 1; } 70% { opacity: 1; } 100% { transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(var(--s)) rotate(var(--r)); opacity: 0; } }
+    .theme6 .fx-text { font-size: 40px; }
+    .theme6 .fx-six .fx-text { font-size: 46px; }
+
+    #matchSummary, #summaryImage { position: fixed; z-index: 110; top: 7%; left: 50%; width: min(900px,94vw); transform: translateX(-50%); border-radius: 7px; overflow: hidden; box-shadow: 0 10px 36px #000a; }
+    #summaryImage { z-index: 120; max-height: 74vh; object-fit: contain; pointer-events: none; }
+    #matchSummary { background: #0f172a; border: 2px solid #facc15; font-weight: 700; }
+    .ms-head, .ms-title, .ms-footer { padding: 9px 54px; text-align: center; }
+    .ms-head { background: #065f46; }
+    .ms-title, .ms-footer { background: #9f1239; }
+    .ms-body { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; padding: 12px; }
+    .ms-body > div { min-width: 0; }
+    .ms-list { max-height: 36vh; overflow: auto; margin-top: 5px; }
+    .ms-entry { display: flex; gap: 8px; justify-content: space-between; padding: 6px; border-bottom: 1px solid #ffffff24; }
+    .ms-entry b { white-space: nowrap; color: #fde047; }
+    .ms-score { align-self: center; text-align: center; }
+    .ms-score b { display: block; font-size: 30px; color: #facc15; }
+    #closeSummary { position: absolute; right: 5px; top: 5px; cursor: pointer; background: #0005; color: #fff; border: 1px solid #fff7; border-radius: 4px; }
+    @media (max-width: 590px) {
+      .ms-body { grid-template-columns: 1fr 1fr; font-size: 12px; }
+      .ms-score { grid-column: 1 / -1; grid-row: 1; }
+      .ms-score b { display: inline; margin-right: 5px; }
+    }
+  </style>
+</head>
+<body>
+  <video id="camera" autoplay playsinline muted></video>
+  <button id="fsToggleBtn" type="button">⛶ ফুলস্ক্রিন</button>
+
+  <img id="cornerLogoLeft" class="broadcast-corner-logo" alt="Left Logo" hidden>
+  <img id="cornerLogoRight" class="broadcast-corner-logo" alt="Jubu Sports">
+
+  <div id="liveMicOffBadge">🔇 MIC OFF</div>
+  <div id="screenFx"></div>
+
+  <details id="themeMenu" hidden>
+    <summary>থিম ▾</summary>
+    <div id="themePanel">
+      <div id="themeChoices"></div>
+      <button type="button" id="followAdmin">অ্যাডমিনের থিমে ফিরুন</button>
+      <small id="connectionNote">লাইভ সংযোগের অপেক্ষায়…</small>
+    </div>
+  </details>
+
+  <div id="mainScoreboard" class="modern">
+    <div class="board-stack">
+      <div id="outBanner" role="status" aria-live="polite" hidden>
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <span class="out-tag">WICKET • OUT</span>
+          <span id="outBatterName" class="out-name">BATSMAN</span>
+        </div>
+        <div class="out-stats">
+          <span class="out-pill"><b id="outRuns">0</b> RUNS (<span id="outBalls">0</span> BALLS)</span>
+          <span class="out-pill">4s: <b id="outFours">0</b></span>
+          <span class="out-pill">6s: <b id="outSixes">0</b></span>
+          <span class="out-pill">SR: <b id="outSr">0.0</b></span>
+        </div>
+      </div>
+
+      <div id="boundaryBanner" role="status" aria-live="polite" hidden>
+        <div class="bd-glow" aria-hidden="true"></div>
+        <div class="bd-left">
+          <span class="bd-crown" aria-hidden="true">✦</span>
+          <span id="bdTag" class="bd-tag">FOUR!</span>
+        </div>
+        <div class="bd-center">
+          <span id="bdName" class="bd-name">BATSMAN</span>
+          <span class="bd-label">BOUNDARY HERO</span>
+        </div>
+        <div class="bd-stats">
+          <div class="bd-pill"><span class="bd-k">RUNS</span><b id="bdRuns">0</b></div>
+          <div class="bd-pill"><span class="bd-k">BALLS</span><b id="bdBalls">0</b></div>
+          <div class="bd-pill bd-fours"><span class="bd-k">4s</span><b id="bdFours">0</b></div>
+          <div class="bd-pill bd-sixes"><span class="bd-k">6s</span><b id="bdSixes">0</b></div>
+          <div class="bd-pill"><span class="bd-k">SR</span><b id="bdSr">0.0</b></div>
+        </div>
+      </div>
+
+      <div id="topStatusBar" aria-label="ম্যাচ স্ট্যাটাস">
+        <span id="topStatusText">LIVE MATCH</span>
+      </div>
+
+      <div class="scoreboard-row">
+        <div class="plate" aria-hidden="true">
+          <svg class="svg-theme5" viewBox="0 0 1150 116" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="t5BlueHull" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e3a8a"/><stop offset="52%" stop-color="#0f172a"/><stop offset="100%" stop-color="#020617"/></linearGradient>
+              <linearGradient id="t5WingGlow" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#ffffff" stop-opacity="0"/><stop offset="50%" stop-color="#38bdf8" stop-opacity=".22"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+              <radialGradient id="t5DarkBowl" cx="50%" cy="25%" r="70%"><stop offset="0%" stop-color="#1e293b"/><stop offset="60%" stop-color="#0f172a"/><stop offset="100%" stop-color="#020617"/></radialGradient>
+              <linearGradient id="t5OrangeBar" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fef08a"/><stop offset="55%" stop-color="#facc15"/><stop offset="100%" stop-color="#ca8a04"/></linearGradient>
+              <linearGradient id="t5OrangePill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity=".55"/><stop offset="100%" stop-color="#facc15" stop-opacity=".1"/></linearGradient>
+            </defs>
+            <path d="M 218,101 L 336,101 L 323,109 L 231,109 Z" fill="#0f172a"/>
+            <path d="M 231,109 L 243,102 L 311,102 L 323,109 Z" fill="url(#t5OrangeBar)"/>
+            <path d="M 814,101 L 932,101 L 919,109 L 827,109 Z" fill="#0f172a"/>
+            <path d="M 827,109 L 839,102 L 907,102 L 919,109 Z" fill="url(#t5OrangeBar)"/>
+            <path d="M 18,20 L 1132,20 C 1108,74 1060,102 996,102 L 154,102 C 90,102 42,74 18,20 Z" fill="url(#t5BlueHull)" stroke="#facc15" stroke-opacity=".45" stroke-width="1.5"/>
+            <rect x="110" y="34" width="310" height="50" rx="18" fill="url(#t5WingGlow)"/>
+            <rect x="730" y="34" width="310" height="50" rx="18" fill="url(#t5WingGlow)"/>
+            <path d="M 456,28 L 694,28 C 679,76 635,102 575,102 C 515,102 471,76 456,28 Z" fill="url(#t5DarkBowl)" stroke="#facc15" stroke-opacity=".75" stroke-width="2"/>
+            <path d="M 366,20 L 402,4 L 402,20 Z" fill="#854d0e"/>
+            <path d="M 748,4 L 784,20 L 748,20 Z" fill="#854d0e"/>
+            <path d="M 402,4 L 748,4 C 738,27 718,37 690,37 L 460,37 C 432,37 412,27 402,4 Z" fill="url(#t5OrangeBar)"/>
+            <rect x="442" y="8" width="266" height="21" rx="10.5" fill="url(#t5OrangePill)"/>
+          </svg>
+
+          <svg class="svg-theme6" viewBox="0 0 1150 108" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="t6TopTrap" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#facc15"/><stop offset="100%" stop-color="#eab308"/></linearGradient>
+              <linearGradient id="t6WhiteWing" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e3a8a"/><stop offset="55%" stop-color="#0f172a"/><stop offset="100%" stop-color="#020617"/></linearGradient>
+              <linearGradient id="t6BlueCap" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#facc15"/><stop offset="100%" stop-color="#ca8a04"/></linearGradient>
+              <linearGradient id="t6CenterBlue" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1d4ed8"/><stop offset="55%" stop-color="#0f172a"/><stop offset="100%" stop-color="#020617"/></linearGradient>
+              <linearGradient id="t6CenterGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity=".22"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+              <pattern id="t6Halftone" width="12" height="12" patternUnits="userSpaceOnUse">
+                <rect x="1" y="1" width="4" height="4" fill="#38bdf8" fill-opacity="0.22"/>
+                <rect x="7" y="4" width="3" height="3" fill="#facc15" fill-opacity="0.16"/>
+                <rect x="3" y="8" width="3.5" height="3.5" fill="#60a5fa" fill-opacity="0.18"/>
+              </pattern>
+            </defs>
+            <path d="M 368,36 L 392,11 Q 396,7 404,7 L 746,7 Q 754,7 758,11 L 782,36 Z" fill="url(#t6TopTrap)"/>
+            <path d="M 28,35 L 1122,35 Q 1136,35 1131,48 L 1094,95 Q 1090,100 1082,100 L 68,100 Q 60,100 56,95 L 19,48 Q 14,35 28,35 Z" fill="url(#t6WhiteWing)" stroke="#facc15" stroke-opacity="0.45" stroke-width="1.5"/>
+            <path d="M 80,36 L 145,36 L 130,99 L 104,99 Z" fill="url(#t6Halftone)"/>
+            <path d="M 385,36 L 456,36 L 448,99 L 398,99 Z" fill="url(#t6Halftone)"/>
+            <path d="M 694,36 L 765,36 L 752,99 L 702,99 Z" fill="url(#t6Halftone)"/>
+            <path d="M 1005,36 L 1070,36 L 1046,99 L 1020,99 Z" fill="url(#t6Halftone)"/>
+            <path d="M 28,35 L 88,35 Q 72,44 78,58 L 116,100 L 68,100 Q 60,100 56,95 L 19,48 Q 14,35 28,35 Z" fill="url(#t6BlueCap)"/>
+            <path d="M 1122,35 L 1062,35 Q 1078,44 1072,58 L 1034,100 L 1082,100 Q 1090,100 1094,95 L 1131,48 Q 1136,35 1122,35 Z" fill="url(#t6BlueCap)"/>
+            <path d="M 454,35 L 696,35 C 716,55 716,82 696,101 Q 575,105 454,101 C 434,82 434,55 454,35 Z" fill="#020617"/>
+            <path d="M 468,36 L 682,36 C 700,55 700,81 682,100 Q 575,104 468,100 C 450,81 450,55 468,36 Z" fill="url(#t6CenterBlue)"/>
+            <path d="M 470,37 L 680,37 C 692,50 688,66 672,72 Q 575,86 478,72 C 462,66 458,50 470,37 Z" fill="url(#t6CenterGloss)"/>
+            <path d="M 466,37 C 448,55 448,80 466,99" stroke="#facc15" stroke-opacity="0.8" stroke-width="1.8" fill="none"/>
+            <path d="M 684,37 C 702,55 702,80 684,99" stroke="#facc15" stroke-opacity="0.8" stroke-width="1.8" fill="none"/>
+          </svg>
+        </div>
+
+        <div class="unit c1 logo-cell"><img id="team1Logo" alt="" hidden></div>
+
+        <div class="unit c2 wing">
+          <img id="batFlag" class="wing-flag" alt="" hidden>
+          <div class="bat-lines">
+            <div id="p1Row" class="player on-strike">
+              <span class="pointer" aria-hidden="true">▸</span>
+              <span id="p1Name" class="name">PLAYER 1</span>
+              <b id="p1r">0</b><small id="p1b">0</small>
+            </div>
+            <div id="p2Row" class="player">
+              <span class="pointer" aria-hidden="true">▸</span>
+              <span id="p2Name" class="name">PLAYER 2</span>
+              <b id="p2r">0</b><small id="p2b">0</small>
+            </div>
+          </div>
+        </div>
+
+        <div class="center-col">
+          <div class="unit c3">
+            <div class="meta">
+              <span id="matchType">LIVE MATCH</span>
+              <span id="teamVs">TEAM A v TEAM B</span>
+            </div>
+            <div class="score-box">
+              <span id="teamShort">TA</span>
+              <strong id="score">0-0</strong>
+              <span class="overs-box"><span id="overs">0.0</span><small id="limit">20</small></span>
+            </div>
+            <div id="inningsLine">1st Innings</div>
+          </div>
+          <div class="unit c4" id="unit-c4"><span id="c4Text">LIVE MATCH</span></div>
+        </div>
+
+        <div class="unit c5 wing">
+          <img id="fieldFlag" class="wing-flag" alt="" hidden>
+          <div class="bowl-lines">
+            <div class="bow-top">
+              <span id="bwlName" class="name">BOWLER</span>
+              <b id="bwlPrimary" class="primary-only">0-0</b>
+              <b id="bwlModern" class="modern-only">0-0</b>
+              <span id="bwlOvers" class="bow-overs">0.0</span>
+            </div>
+            <div id="dots" class="dots" aria-label="সাম্প্রতিক বল"></div>
+          </div>
+        </div>
+
+        <div class="unit c6 logo-cell"><img id="team2Logo" alt="" hidden></div>
+        <div id="flash" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <section id="matchSummary" role="dialog" aria-label="Match summary" hidden>
+    <button id="closeSummary" type="button">CLOSE</button>
+    <div id="msTournament" class="ms-head"></div>
+    <div id="msTitle" class="ms-title"></div>
+    <div class="ms-body">
+      <div><strong id="msTeam"></strong><div id="msBats" class="ms-list"></div></div>
+      <div class="ms-score"><b id="msScore"></b><span id="msOvers"></span></div>
+      <div><strong>BOWLERS</strong><div id="msBowls" class="ms-list"></div></div>
+    </div>
+    <div id="msFooter" class="ms-footer"></div>
+  </section>
+  <img id="summaryImage" alt="Match summary" hidden>
+
+  <script>
+    (() => {
+      "use strict";
+      const $ = id => document.getElementById(id);
+      const board = $("mainScoreboard");
+      const query = new URLSearchParams(location.search);
+      const demo = query.get("demo") === "1";
+      const urlTheme = (query.get("theme") || "").toLowerCase();
+
+      function syncThemeMenuVisibility(s = {}) {
+        const allowMenu = query.get("themeMenu") === "1" || s.showThemeMenu === true || s.allowThemeMenu === true;
+        const hideAll = query.get("clean") === "1" || s.hideThemeMenu === true;
+        const menu = $("themeMenu");
+        if (!menu) return;
+        menu.hidden = hideAll || !allowMenu;
+        if (menu.hidden) menu.open = false;
+      }
+      syncThemeMenuVisibility();
+
+      const fsBtn = $("fsToggleBtn");
+      let fsHideTimer = 0;
+
+      function isFullscreenNow() {
+        return Boolean(
+          document.fullscreenElement ||
+          document.webkitFullscreenElement ||
+          document.msFullscreenElement ||
+          window.navigator.standalone === true
+        );
+      }
+
+      function syncFsBtnLabel() {
+        fsBtn.textContent = isFullscreenNow() ? "⛶ ছোট করুন" : "⛶ ফুলস্ক্রিন";
+      }
+
+      function showFsBtnTemporarily() {
+        syncFsBtnLabel();
+        fsBtn.classList.add("show");
+        clearTimeout(fsHideTimer);
+        fsHideTimer = setTimeout(() => {
+          fsBtn.classList.remove("show");
+        }, 3000);
+      }
+
+      function toggleFullscreen() {
+        try {
+          if (document.fullscreenElement || document.webkitFullscreenElement) {
+            const exit = document.exitFullscreen || document.webkitExitFullscreen;
+            if (exit) Promise.resolve(exit.call(document)).catch(() => {});
+          } else {
+            const el = document.documentElement;
+            const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+            if (req) {
+              Promise.resolve(req.call(el, { navigationUI: "hide" })).catch(() => {
+                Promise.resolve(req.call(el)).catch(() => {});
+              });
+            }
+            if (screen.orientation && screen.orientation.lock) {
+              screen.orientation.lock("landscape").catch(() => {});
+            }
+          }
+        } catch (_) {}
+      }
+
+      fsBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleFullscreen();
+        showFsBtnTemporarily();
+      });
+
+      document.addEventListener("click", (e) => {
+        if (e.target === fsBtn || e.target.closest("#themeMenu") || e.target.closest("#matchSummary")) return;
+        showFsBtnTemporarily();
+      });
+
+      document.addEventListener("fullscreenchange", () => {
+        syncFsBtnLabel();
+        resizeBoard();
+      });
+      document.addEventListener("webkitfullscreenchange", () => {
+        syncFsBtnLabel();
+        resizeBoard();
+      });
+
+      const firebaseConfig = {
+        apiKey: "AIzaSyBcJqcTioiVdaLWsXmbuiZYODA8QZbSJp0",
+        authDomain: "jubu1-28cd1.firebaseapp.com",
+        databaseURL: "https://jubu1-28cd1-default-rtdb.firebaseio.com",
+        projectId: "jubu1-28cd1",
+        storageBucket: "jubu1-28cd1.firebasestorage.app",
+        messagingSenderId: "602536387620",
+        appId: "1:602536387620:web:e1efdf16664284954524b1"
+      };
+
+      const str = (v, fallback = "") => (typeof v === "string" || typeof v === "number") ? String(v).trim() || fallback : fallback;
+      function num(v, fallback = null) {
+        if (v == null || v === "" || typeof v === "boolean") return fallback;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fallback;
+      }
+      const count = (v, fallback = 0) => Math.max(0, Math.floor(num(v, fallback)));
+      const ov = balls => `${Math.floor(count(balls) / 6)}.${count(balls) % 6}`;
+      const upper = v => str(v).toUpperCase();
+      const entries = v => v && typeof v === "object" ? Object.entries(v).filter(([, item]) => item != null) : [];
+      const values = v => entries(v).map(([, item]) => item);
+      const make = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
+
+      function createDefaultJubuSportsPNG() {
+        const c = document.createElement("canvas");
+        c.width = 640; c.height = 320;
+        const c2d = c.getContext("2d");
+        c2d.clearRect(0, 0, c.width, c.height);
+
+        c2d.save();
+        c2d.fillStyle = "#ef1b1b";
+        c2d.beginPath();
+        c2d.moveTo(190, 108);
+        c2d.quadraticCurveTo(445, 22, 578, 76);
+        c2d.quadraticCurveTo(618, 124, 554, 204);
+        c2d.quadraticCurveTo(582, 136, 536, 104);
+        c2d.quadraticCurveTo(416, 58, 190, 108);
+        c2d.closePath();
+        c2d.fill();
+        c2d.restore();
+
+        c2d.save();
+        c2d.font = "italic 900 128px Arial, sans-serif";
+        c2d.textAlign = "center"; c2d.textBaseline = "middle";
+        c2d.lineJoin = "round"; c2d.lineWidth = 10;
+        c2d.strokeStyle = "rgba(15,23,42,0.55)";
+        c2d.strokeText("Jubu", 325, 126);
+        c2d.fillStyle = "#ffffff";
+        c2d.fillText("Jubu", 325, 126);
+        c2d.restore();
+
+        c2d.save();
+        c2d.font = "italic 900 104px Arial, sans-serif";
+        c2d.textAlign = "center"; c2d.textBaseline = "middle";
+        c2d.lineJoin = "round"; c2d.lineWidth = 8;
+        c2d.strokeStyle = "rgba(15,23,42,0.45)";
+        c2d.strokeText("Sports", 340, 215);
+        const grad = c2d.createLinearGradient(0, 165, 0, 265);
+        grad.addColorStop(0, "#fde047"); grad.addColorStop(1, "#eab308");
+        c2d.fillStyle = grad;
+        c2d.fillText("Sports", 340, 215);
+        c2d.restore();
+
+        c2d.save();
+        c2d.fillStyle = "#facc15";
+        c2d.beginPath();
+        c2d.moveTo(64, 296);
+        c2d.quadraticCurveTo(320, 254, 598, 266);
+        c2d.quadraticCurveTo(340, 276, 64, 296);
+        c2d.closePath();
+        c2d.fill();
+        c2d.restore();
+
+        return c.toDataURL("image/png");
+      }
+      const DEFAULT_JUBU_SPORTS_PNG = createDefaultJubuSportsPNG();
+
+      function syncBroadcastLogos(s = {}) {
+        const logos = s.tournamentLogos || {};
+        const leftCfg = logos.left || {};
+        const rightCfg = logos.right || {};
+
+        const leftEl = $("cornerLogoLeft");
+        const leftSrc = str(leftCfg.img);
+        if (leftEl) {
+          if (!leftSrc) { leftEl.hidden = true; leftEl.removeAttribute("src"); }
+          else {
+            leftEl.hidden = false;
+            if (leftEl.getAttribute("src") !== leftSrc) leftEl.src = leftSrc;
+            const lSize = Math.max(28, Math.min(160, num(leftCfg.size, 64)));
+            const lX = Math.max(0, Math.min(88, num(leftCfg.xPct, 2)));
+            const lY = Math.max(0, Math.min(85, num(leftCfg.yPct, 2)));
+            leftEl.style.width = lSize + "px"; leftEl.style.height = lSize + "px";
+            leftEl.style.left = lX + "%"; leftEl.style.top = lY + "%";
+          }
+        }
+
+        const rightEl = $("cornerLogoRight");
+        const rightSrc = str(rightCfg.img) || DEFAULT_JUBU_SPORTS_PNG;
+        if (rightEl) {
+          rightEl.hidden = false;
+          if (rightEl.getAttribute("src") !== rightSrc) rightEl.src = rightSrc;
+          const rSize = Math.max(28, Math.min(180, num(rightCfg.size, 96)));
+          const rX = Math.max(0, Math.min(88, num(rightCfg.xPct, 76)));
+          const rY = Math.max(0, Math.min(85, num(rightCfg.yPct, 2)));
+          const rH = Math.round(26 + ((rSize - 28) / (180 - 28)) * 78);
+          const rW = Math.round(rH * 1.9);
+          rightEl.style.width = rW + "px"; rightEl.style.height = rH + "px";
+          rightEl.style.left = rX + "%"; rightEl.style.top = rY + "%";
+        }
+      }
+
+      function text(id, value) { const s = String(value); if ($(id).textContent !== s) $(id).textContent = s; }
+      function image(id, value) {
+        const el = $(id), src = str(value);
+        if (!src) { el.hidden = true; if (el.hasAttribute("src")) el.removeAttribute("src"); }
+        else if (el.getAttribute("src") !== src) { el.hidden = false; el.onerror = () => { el.hidden = true; }; el.src = src; }
+      }
+
+      const ctx = document.createElement("canvas").getContext("2d");
+      function toRgb(c) {
+        ctx.fillStyle = "#000"; ctx.fillStyle = c;
+        const v = ctx.fillStyle;
+        if (v[0] === "#") return [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
+        const m = v.match(/[\d.]+/g);
+        return m ? m.slice(0, 3).map(Number) : null;
+      }
+      function mixHex(c, t, a) {
+        const x = toRgb(c), y = toRgb(t);
+        if (!x || !y) return c;
+        return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * a).toString(16).padStart(2, "0")).join("");
+      }
+
+      let requestedScale = 1, widthScale = 1, heightScale = 1, fitFrame = 0;
+      function fitText() {
+        cancelAnimationFrame(fitFrame);
+        fitFrame = requestAnimationFrame(() => {
+          for (const id of ["p1Name","p2Name","bwlName","inningsLine","teamVs","topStatusText","bdName"]) {
+            const el = $(id); if (!el) continue;
+            el.style.fontSize = "";
+            if (!el.clientWidth) continue;
+            let size = parseFloat(getComputedStyle(el).fontSize);
+            while (el.scrollWidth > el.clientWidth + 1 && size > 10) el.style.fontSize = `${--size}px`;
+          }
+          const el = $("c4Text"), L = activeLayout(), compact = L !== "primary";
+          let size = L === "theme6" ? 12 : (L === "modern" || L === "theme5") ? 12 : 19;
+          const height = ($("unit-c4")?.clientHeight || 30) - (compact ? 4 : 12);
+          el.style.fontSize = size + "px";
+          while (height > 0 && el.scrollHeight > height && size > 9) { size -= .5; el.style.fontSize = size + "px"; }
+        });
+      }
+
+      function resizeBoard() {
+        const availableWidth = Math.max(.05, (window.innerWidth - 12) / 1150);
+        const isLandscape = window.innerWidth > window.innerHeight && window.innerHeight <= 540;
+        const availableHeight = isLandscape ? (window.innerHeight * 0.27) / 116 : 1;
+        const baseScale = Math.min(requestedScale, availableWidth, availableHeight);
+        board.style.setProperty("--display-scale", baseScale);
+        board.style.setProperty("--scale-x", baseScale * widthScale);
+        board.style.setProperty("--scale-y", baseScale * heightScale);
+        fitText();
+      }
+      window.addEventListener("resize", resizeBoard);
+      window.addEventListener("orientationchange", () => setTimeout(resizeBoard, 120));
+
+      const tags = b => (b != null && typeof b === "object" ? [b.t, b.l, b.extraType].map(x => str(x)).join(" ") : str(b)).toUpperCase();
+      const wide = b => b?.wd === true || b?.wide === true || /WD|WIDE/.test(tags(b));
+      const noBall = b => b?.nb === true || b?.noball === true || /NB|NO[\s_-]*BALL|\bNO\b/.test(tags(b));
+      const wicket = b => b?.wicket === true || b?.isWicket === true || /\bW(?:ICKET)?\b/.test(tags(b));
+      const legal = b => b != null && !wide(b) && !noBall(b);
+
+      function boundary(b) {
+        if (b == null || b?.isBoundary === false || wide(b)) return 0;
+        if (b?.isSix || b?.six === true) return 6;
+        if (b?.isFour || b?.four === true) return 4;
+        if (/BYE|\bLB\b/.test(tags(b))) return 0;
+        const bat = num(b?.batRuns);
+        if (bat !== null) return bat === 4 || bat === 6 ? bat : 0;
+        if (noBall(b)) return 0;
+        const r = num(b?.r ?? b?.run ?? b?.runs ?? b?.l ?? b);
+        if (r === 4 || r === 6) return r;
+        if (/\bSIX\b/.test(tags(b))) return 6;
+        if (/\bFOUR\b/.test(tags(b))) return 4;
+        return 0;
+      }
+
+      function ballLabel(b) {
+        if (b != null && typeof b !== "object") return String(b);
+        return str(b?.l) || (wicket(b) ? "W" : wide(b) ? "Wd" : noBall(b) ? "Nb" : str(b?.batRuns ?? b?.r ?? b?.run ?? b?.runs ?? b?.t, "0"));
+      }
+
+      let bowlerHistory = [], explicitOver = null;
+      function currentOver(history) {
+        let group = [], legalCount = 0;
+        for (const b of history) {
+          if (legalCount === 6) { group = []; legalCount = 0; }
+          group.push(b);
+          if (legal(b)) legalCount++;
+        }
+        return group;
+      }
+
+      let lastDotsSig = "";
+      function drawDots(force = false) {
+        const overBased = activeLayout() !== "primary";
+        const history = overBased ? (explicitOver ?? currentOver(bowlerHistory)) : bowlerHistory;
+        const last = history.slice(-6);
+        const sig = activeLayout() + JSON.stringify(last);
+        if (!force && sig === lastDotsSig) return;
+        lastDotsSig = sig;
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < 6; i++) {
+          const el = make("span"), b = last[i], n = boundary(b);
+          el.className = "dot " + (b == null ? "empty" : wicket(b) ? "out" : n === 4 ? "four" : n === 6 ? "six" : "");
+          el.style.animationDelay = `${i * 40}ms`;
+          el.textContent = b == null ? "" : ballLabel(b);
+          frag.append(el);
+        }
+        $("dots").replaceChildren(frag);
+      }
+
+      let primaryMessages = ["LIVE MATCH"], modernMessages = ["1ST INNINGS"];
+      let messageIndex = -1, messageTimer = 0, urgent = [], showingUrgent = false;
+      const messageList = () => activeLayout() === "primary" ? primaryMessages : modernMessages;
+      function showMessage(message) { text("c4Text", message); text("topStatusText", message); fitText(); }
+      function tick() {
+        clearTimeout(messageTimer);
+        const list = messageList();
+        showingUrgent = urgent.length > 0;
+        if (showingUrgent) showMessage(urgent.shift());
+        else { messageIndex = (messageIndex + 1) % list.length; showMessage(list[messageIndex]); }
+        messageTimer = setTimeout(tick, showingUrgent ? 4000 : 6000);
+      }
+      function refreshMessages(reset = false) {
+        if (reset || !messageTimer) { messageIndex = -1; urgent = []; tick(); }
+        else if (!showingUrgent) { const list = messageList(); messageIndex = Math.max(0, messageIndex) % list.length; showMessage(list[messageIndex]); }
+      }
+      function adminMessages(v) {
+        if (typeof v === "string") return v.split(/\r?\n|\|\|/).map(x => x.trim()).filter(Boolean);
+        if (v && typeof v === "object") { if (typeof v.text === "string") return adminMessages(v.text); return values(v).flatMap(adminMessages); }
+        return [];
+      }
+      function pages(message) {
+        let rest = str(message);
+        const result = [];
+        while (rest.length > 78) {
+          let cut = rest.lastIndexOf(" ", 78);
+          if (cut < 36) cut = 78;
+          result.push(rest.slice(0, cut));
+          rest = rest.slice(cut).trimStart();
+        }
+        if (rest) result.push(rest);
+        return result;
+      }
+
+      const builtIn = new Map([
+        ["modern", { label: "১. Broadcast ডিজাইন", layout: "modern" }],
+        ["primary", { label: "২. Classic — ৬ ঘরের স্কোরবোর্ড", layout: "primary" }],
+        ["theme3", { label: "৩. Royal Angular", layout: "theme3" }],
+        ["theme6", { label: "৪. Royal Navy & Gold", layout: "theme6" }],
+        ["theme5", { label: "৫. Blue Gold Hull", layout: "theme5" }]
+      ]);
+
+      const defaultsByLayout = {
+        primary: { batBg: "#7f1d1d", bowlBg: "#b45309", scoreBg: "#070d1a", statusBg: "#065f46", sideBg: "#0f766e", accent: "#facc15", text: "#f8fafc", muted: "#e2e8f0", border: "#e2c174", pri: "#1d4ed8", sec: "#9f1239", cen: "#0f172a", st: "#f59e0b" },
+        modern:  { batBg: "transparent", bowlBg: "transparent", scoreBg: "transparent", statusBg: "transparent", sideBg: "transparent", accent: "#fde047", text: "#f8fafc", muted: "#cbd5e1", border: "#e2c174", pri: "#1d4ed8", sec: "#9f1239", cen: "#0f172a", st: "#f59e0b" },
+        theme3:  { batBg: "#1d4ed8", bowlBg: "#9f1239", scoreBg: "#0f172a", statusBg: "#0f172a", sideBg: "#0f766e", accent: "#facc15", text: "#f8fafc", muted: "#e2e8f0", border: "#facc15", pri: "#1d4ed8", sec: "#9f1239", cen: "#0f172a", st: "#facc15" },
+        theme5:  { batBg: "transparent", bowlBg: "transparent", scoreBg: "transparent", statusBg: "transparent", sideBg: "transparent", accent: "#facc15", text: "#f8fafc", muted: "#cbd5e1", border: "#facc15", pri: "#1e3a8a", sec: "#0f172a", cen: "#0f172a", st: "#facc15" },
+        theme6:  { batBg: "transparent", bowlBg: "transparent", scoreBg: "transparent", statusBg: "transparent", sideBg: "transparent", accent: "#facc15", text: "#f8fafc", muted: "#e2e8f0", border: "#facc15", pri: "#0f172a", sec: "#facc15", cen: "#1d4ed8", st: "#facc15" }
+      };
+
+      let themes = new Map(builtIn);
+      let localTheme = urlTheme && builtIn.has(urlTheme) ? urlTheme : null;
+      let remoteTheme = "modern", activeId = "";
+      let lastCommand = "", presetSignature = "", latestUiColors = {};
+      let entryActive = false, entryTimer = 0;
+
+      const activeLayout = () => themes.get(activeId)?.layout || "modern";
+      const validColor = v => typeof v === "string" && CSS.supports("color", v);
+
+      function buildMenu() {
+        const wrap = $("themeChoices"); wrap.replaceChildren();
+        for (const [id, theme] of themes) {
+          const btn = make("button");
+          btn.type = "button"; btn.dataset.id = id; btn.textContent = theme.label;
+          btn.onclick = () => { localTheme = id; applyTheme(true); $("themeMenu").open = false; };
+          wrap.append(btn);
+        }
+      }
+
+      function paintValue(v) {
+        if (validColor(v)) return v;
+        if (typeof v === "string" && /^linear-gradient\(/i.test(v) && !/url\s*\(/i.test(v) && CSS.supports("background-image", v)) return v;
+        if (v && typeof v === "object" && (validColor(v.c1) || validColor(v.c2))) {
+          const a = validColor(v.c1) ? v.c1 : "#ffffff", b = validColor(v.c2) ? v.c2 : "#facc15";
+          return `linear-gradient(${num(v.angle,135)}deg,${a},${b})`;
+        }
+        return "";
+      }
+
+      function applyActiveThemeColors(themeObj, colors = {}) {
+        const base = defaultsByLayout[themeObj.layout] || defaultsByLayout.modern;
+        const scoped = colors?.[activeId] && typeof colors[activeId] === "object" ? colors[activeId] : {};
+        const pick = (...keys) => { for (const k of keys) { const p = paintValue(scoped[k] ?? colors?.[k]); if (p) return p; } return null; };
+        const solid = (...keys) => {
+          for (const k of keys) { const v = scoped[k] ?? colors?.[k]; if (validColor(v) && v !== "transparent") return v; }
+          for (const k of keys) if (validColor(themeObj[k]) && themeObj[k] !== "transparent") return themeObj[k];
+          return null;
+        };
+        const set = (k, v) => board.style.setProperty(k, v);
+        set("--t-bat-bg",    pick("batBg", "bat", "c2", "unit-c2") || paintValue(themeObj.batBg) || base.batBg);
+        set("--t-bowl-bg",   pick("bowlBg", "bowl", "c5", "unit-c5") || paintValue(themeObj.bowlBg) || base.bowlBg);
+        set("--t-score-bg",  pick("scoreBg", "score", "c3", "unit-c3") || paintValue(themeObj.scoreBg) || base.scoreBg);
+        set("--t-status-bg", pick("statusBg", "status", "c4", "unit-c4") || paintValue(themeObj.statusBg) || base.statusBg);
+        set("--t-side-bg",   pick("sideBg", "c1", "c6", "unit-c1", "unit-c6") || paintValue(themeObj.sideBg) || base.sideBg);
+        const accent = pick("accent", "scoreGold", "gold") || paintValue(themeObj.accent) || base.accent;
+        set("--t-accent", accent); set("--accent", accent);
+        set("--t-text",   pick("text", "color") || paintValue(themeObj.text) || base.text);
+        set("--t-muted",  pick("muted") || paintValue(themeObj.muted) || base.muted);
+        set("--t-border", pick("border") || paintValue(themeObj.border) || base.border);
+
+        const tone = (name, c) => {
+          set(`--t-${name}`, c);
+          set(`--t-${name}-l`, mixHex(c, "#ffffff", .35));
+          set(`--t-${name}-d`, mixHex(c, "#000000", .2));
+          set(`--t-${name}-dd`, mixHex(c, "#000000", .42));
+        };
+        tone("pri", solid("primary", "hull", "wing", "batBg", "bat") || base.pri);
+        tone("sec", solid("secondary", "cap", "bowlBg", "bowl") || base.sec);
+        tone("cen", solid("center", "centre", "scoreBg", "score") || base.cen);
+        tone("st",  solid("ribbon", "statusBg", "status") || base.st);
+
+        set("--fx-four",   solid("four", "fxFour") || "#2563eb");
+        set("--fx-six",    solid("six", "fxSix") || "#f59e0b");
+        set("--fx-wicket", solid("wicket", "fxWicket") || "#e11d48");
+
+        if (themeObj.layout === "modern") {
+          set("--navy",       pick("navy") || (validColor(themeObj.navy) ? themeObj.navy : "#07172b"));
+          set("--red",        pick("red", "primary") || (validColor(themeObj.red) ? themeObj.red : "#991b1b"));
+          set("--red-end",    pick("redEnd", "secondary") || (validColor(themeObj.redEnd) ? themeObj.redEnd : "#4c0519"));
+          set("--gold",       pick("gold", "border") || (validColor(themeObj.gold) ? themeObj.gold : "#e2c174"));
+          set("--score-gold", pick("scoreGold", "accent") || (validColor(themeObj.scoreGold) ? themeObj.scoreGold : "#fde047"));
+        }
+      }
+
+      function playEntry() {
+        entryActive = false; board.classList.remove("anim-in"); void board.offsetWidth;
+        entryActive = true; board.classList.add("anim-in");
+        clearTimeout(entryTimer);
+        entryTimer = setTimeout(() => { entryActive = false; board.classList.remove("anim-in"); }, 1900);
+      }
+
+      function applyTheme(force = false) {
+        const wanted = localTheme ?? remoteTheme;
+        const id = themes.has(wanted) ? wanted : "modern";
+        const layoutChanged = id !== activeId;
+        activeId = id;
+        const t = themes.get(id);
+        board.className = t.layout + (entryActive ? " anim-in" : "");
+        applyActiveThemeColors(t, latestUiColors);
+        for (const btn of $("themeChoices").querySelectorAll("button")) btn.setAttribute("aria-pressed", String(btn.dataset.id === id));
+        if (force || layoutChanged) { refreshMessages(true); drawDots(true); resizeBoard(); playEntry(); }
+      }
+
+      $("followAdmin").onclick = () => { localTheme = null; applyTheme(true); $("themeMenu").open = false; };
+
+      function syncThemes(s) {
+        const saved = s.themePresets || {}, sig = JSON.stringify(saved), changed = sig !== presetSignature;
+        if (changed) {
+          presetSignature = sig; themes = new Map(builtIn);
+          for (const [id, preset] of entries(saved)) {
+            if (!/^[a-z0-9_-]{1,40}$/.test(id) || themes.has(id) || !preset || typeof preset !== "object") continue;
+            const validLayouts = ["primary", "modern", "theme3", "theme5", "theme6"];
+            const lay = validLayouts.includes(preset.layout) ? preset.layout : "modern";
+            themes.set(id, { ...preset, label: str(preset.label, id), layout: lay });
+          }
+          buildMenu();
+        }
+        const command = s.activeTheme ?? s.cameraTheme ?? "modern", stamp = JSON.stringify(command);
+        if (stamp !== lastCommand) { lastCommand = stamp; localTheme = null; }
+        let nextRemote = str(typeof command === "object" ? command.id : command, "modern").toLowerCase();
+        if (["1","theme1","theme-1","broadcast","primary"].includes(nextRemote)) nextRemote = "modern";
+        if (["2","theme2","theme-2","classic"].includes(nextRemote)) nextRemote = "primary";
+        if (["3","theme3","topstatus","royal"].includes(nextRemote)) nextRemote = "theme3";
+        if (["4","theme4","split","neon","whitenavy"].includes(nextRemote)) nextRemote = "theme6";
+        if (["5","theme5","blueorange"].includes(nextRemote)) nextRemote = "theme5";
+        if (["6","theme-6"].includes(nextRemote)) nextRemote = "theme6";
+        remoteTheme = nextRemote;
+        latestUiColors = s.uiColors || {};
+        applyTheme(changed);
+      }
+
+      let batterBoundaries = new Map();
+      const extractFours = obj => obj && typeof obj === "object" ? num(obj.fours ?? obj["4s"] ?? obj.four ?? obj.foursCount ?? obj.totalFours ?? obj.boundary4) : null;
+      const extractSixes = obj => obj && typeof obj === "object" ? num(obj.sixes ?? obj["6s"] ?? obj.six ?? obj.sixesCount ?? obj.totalSixes ?? obj.boundary6) : null;
+
+      function trackBatters(s, prevState) {
+        const listSources = [...values(s.battingList), ...values(s.batsmen), ...values(s.matchSummary?.battingList)];
+        for (const item of listSources) {
+          if (!item || typeof item !== "object") continue;
+          const bName = upper(item.name || item.player || item.batter); if (!bName) continue;
+          const cur = batterBoundaries.get(bName) || { r: 0, b: 0, fours: 0, sixes: 0 };
+          const f = extractFours(item), x = extractSixes(item), r = num(item.r ?? item.runs), bl = num(item.b ?? item.balls);
+          batterBoundaries.set(bName, { r: r !== null ? Math.max(cur.r, count(r)) : cur.r, b: bl !== null ? Math.max(cur.b, count(bl)) : cur.b, fours: f !== null ? Math.max(cur.fours, count(f)) : cur.fours, sixes: x !== null ? Math.max(cur.sixes, count(x)) : cur.sixes });
+        }
+        for (const key of ["p1", "p2"]) {
+          const p = s[key]; if (!p || typeof p !== "object") continue;
+          const bName = upper(p.name); if (!bName) continue;
+          const curRuns = count(p.r ?? p.runs), curBalls = count(p.b ?? p.balls);
+          const explicitF = extractFours(p), explicitX = extractSixes(p);
+          const prevObj = prevState?.[key + "Obj"], sameBatter = prevObj && upper(prevObj.name) === bName;
+          const prevRuns = sameBatter ? count(prevObj.r ?? prevObj.runs) : 0, prevBalls = sameBatter ? count(prevObj.b ?? prevObj.balls) : 0;
+          const existing = batterBoundaries.get(bName) || { r: 0, b: 0, fours: 0, sixes: 0 };
+          let fours = explicitF !== null ? count(explicitF) : existing.fours, sixes = explicitX !== null ? count(explicitX) : existing.sixes;
+          if (explicitF === null && explicitX === null) {
+            const runDiff = curRuns - prevRuns, ballDiff = curBalls - prevBalls;
+            if (runDiff === 4 && ballDiff >= 0 && ballDiff <= 1) fours += 1;
+            else if (runDiff === 6 && ballDiff >= 0 && ballDiff <= 1) sixes += 1;
+          }
+          batterBoundaries.set(bName, { r: curRuns, b: curBalls, fours, sixes });
+        }
+      }
+
+      let outHideTimer = 0, lastOutKey = "";
+      function triggerOutAnimation(s, b, history, prevState) {
+        const lw = (s.lastWicket && typeof s.lastWicket === "object") ? s.lastWicket : {};
+        const prevBats = [prevState?.p1Obj, prevState?.p2Obj].filter(Boolean);
+        const prevStrikerName = str(prevState?.striker || prevBats[0]?.name);
+        const name = upper(lw.name || lw.player || lw.batter || lw.batsman || prevStrikerName || "BATSMAN");
+        const matchedPrev = prevBats.find(p => upper(p?.name) === name) || (prevStrikerName ? prevBats.find(p => upper(p?.name) === upper(prevStrikerName)) : null) || {};
+        const tracked = batterBoundaries.get(name) || batterBoundaries.get(upper(matchedPrev?.name)) || { r: 0, b: 0, fours: 0, sixes: 0 };
+        const listMatch = [...values(s.battingList), ...values(s.batsmen), ...values(s.matchSummary?.battingList)].find(item => item && typeof item === "object" && upper(item.name || item.player || item.batter) === name) || {};
+        const ballRuns = b ? (num(b?.batRuns ?? b?.r ?? b?.run ?? b?.runs, 0) || 0) : 0;
+        const ballIsFour = b && boundary(b) === 4 ? 1 : 0, ballIsSix = b && boundary(b) === 6 ? 1 : 0, ballIsLegal = b && legal(b) ? 1 : 0;
+        const rawRuns = num(lw.r ?? lw.runs ?? lw.score ?? listMatch.r ?? listMatch.runs), rawBalls = num(lw.b ?? lw.balls ?? lw.bf ?? listMatch.b ?? listMatch.balls);
+        const rawFours = extractFours(lw) ?? extractFours(listMatch) ?? extractFours(matchedPrev), rawSixes = extractSixes(lw) ?? extractSixes(listMatch) ?? extractSixes(matchedPrev);
+        const prevRuns = num(matchedPrev.r ?? matchedPrev.runs), prevBalls = num(matchedPrev.b ?? matchedPrev.balls);
+        const runs = rawRuns !== null ? count(rawRuns) : prevRuns !== null ? count(prevRuns + ballRuns) : tracked.r;
+        const balls = rawBalls !== null ? count(rawBalls) : prevBalls !== null ? count(prevBalls + ballIsLegal) : tracked.b;
+        const fours = rawFours !== null ? count(rawFours) : Math.max(tracked.fours, 0) + ballIsFour;
+        const sixes = rawSixes !== null ? count(rawSixes) : Math.max(tracked.sixes, 0) + ballIsSix;
+        const srNum = num(lw.sr ?? lw.strikeRate ?? listMatch.sr);
+        const sr = srNum !== null ? srNum.toFixed(1) : balls > 0 ? ((runs / balls) * 100).toFixed(1) : "0.0";
+        const key = `${name}|${runs}|${balls}|${fours}|${sixes}|${history.length}`;
+        if (key === lastOutKey) return;
+        lastOutKey = key;
+        const banner = $("outBanner");
+        clearTimeout(outHideTimer); banner.classList.remove("hiding");
+        text("outBatterName", name); text("outRuns", runs); text("outBalls", balls); text("outFours", fours); text("outSixes", sixes); text("outSr", sr);
+        banner.hidden = true; void banner.offsetWidth; banner.hidden = false;
+        outHideTimer = setTimeout(() => { banner.classList.add("hiding"); setTimeout(() => { banner.hidden = true; banner.classList.remove("hiding"); }, 320); }, 6500);
+      }
+
+      let bdHideTimer = 0;
+      function triggerBoundaryBanner(s, runs, prevState) {
+        const rawName = str(prevState?.striker) || str(s?.p1?.name) || str(s?.p2?.name);
+        if (!rawName) return;
+        const nameKey = upper(rawName);
+        let stats = batterBoundaries.get(nameKey);
+        if (!stats) {
+          const p = [s?.p1, s?.p2].find(x => x && upper(x.name) === nameKey);
+          if (p) stats = { r: count(p.r ?? p.runs), b: count(p.b ?? p.balls), fours: count(extractFours(p) ?? 0), sixes: count(extractSixes(p) ?? 0) };
+        }
+        if (!stats) stats = { r: runs === 6 ? 6 : 4, b: 1, fours: runs === 4 ? 1 : 0, sixes: runs === 6 ? 1 : 0 };
+        const sr = stats.b > 0 ? ((stats.r / stats.b) * 100).toFixed(1) : "0.0";
+        const banner = $("boundaryBanner");
+        clearTimeout(bdHideTimer); banner.hidden = true; banner.classList.remove("four", "six", "hiding"); void banner.offsetWidth;
+        banner.classList.add(runs === 6 ? "six" : "four");
+        text("bdTag", runs === 6 ? "SIX!" : "FOUR!"); text("bdName", nameKey); text("bdRuns", stats.r); text("bdBalls", stats.b); text("bdFours", stats.fours); text("bdSixes", stats.sixes); text("bdSr", sr);
+        banner.hidden = false; fitText();
+        bdHideTimer = setTimeout(() => { banner.classList.add("hiding"); setTimeout(() => { banner.hidden = true; banner.classList.remove("hiding"); }, 340); }, 5000);
+      }
+
+      function hideBoundaryBanner() {
+        clearTimeout(bdHideTimer);
+        const b = $("boundaryBanner");
+        if (!b.hidden) { b.classList.add("hiding"); setTimeout(() => { b.hidden = true; b.classList.remove("hiding"); }, 340); }
+      }
+
+      function tossText(s) {
+        if (str(s.tossText)) return str(s.tossText);
+        if (typeof s.toss === "string" && s.toss.trim()) return s.toss.trim();
+        const win = upper(s.toss?.winner || s.toss?.team || s.tossWinner);
+        const choice = upper(s.toss?.decision || s.toss?.elected || s.toss?.choice || s.tossDecision || s.electedTo || s.tossChoice);
+        return win ? `${win} WON THE TOSS${choice ? " & ELECTED TO " + choice : ""}` : choice ? "TOSS DECISION: " + choice : "";
+      }
+
+      function matchResult(s, inn, target, runs, wickets, balls, limit, bat, field) {
+        const given = str(s.matchResult || s.resultText || s.result || s.matchOutcome), status = str(s.statusType), raw = given || status;
+        if (/ABANDON|CANCEL|NO RESULT/i.test(raw)) return upper(raw);
+        if (s.noResult) return "NO RESULT";
+        if (s.isAbandoned || s.abandoned) return "MATCH ABANDONED";
+        if (s.isDraw || s.draw || /\bDRAW(?:N)?\b/i.test(raw)) return "MATCH DRAWN";
+        if (s.isTie || s.tie || /\bTIE(?:D)?\b/i.test(raw)) return "MATCH TIED";
+        if (given && !/^(LIVE|IN PROGRESS|RUNNING|PENDING)$/i.test(given)) return upper(given);
+        if (/\bWON\b/i.test(status)) return upper(status);
+        const ended = s.isMatchOver || s.matchOver || s.matchEnded || s.isFinished, maxW = count(s.maxWickets, 10) || 10;
+        if (inn === 2 && target != null) {
+          if (runs >= target) { const left = Math.max(0, maxW - wickets); return `${bat} WON BY ${left} WICKET${left === 1 ? "" : "S"}`; }
+          if (ended || wickets >= maxW || balls >= limit * 6) { const margin = target - 1 - runs; return margin === 0 ? "MATCH TIED" : `${field} WON BY ${margin} RUN${margin === 1 ? "" : "S"}`; }
+        }
+        return ended ? "MATCH COMPLETE" : "";
+      }
+
+      let boundaries = { 1: null, 2: null };
+      function syncBoundaries(s, inn, histories) {
+        const hist = { fours: 0, sixes: 0 };
+        for (const h of histories) for (const b of h) { const r = boundary(b); if (r === 4) hist.fours++; if (r === 6) hist.sixes++; }
+        for (const i of [1, 2]) {
+          const db = s.boundaries?.["innings" + i], old = i === 1 ? s.firstInningsBoundaries : null, stats = s.inningsData?.[i - 1];
+          const fallback = i === inn ? hist : boundaries[i];
+          const f = num(db?.fours ?? old?.fours ?? stats?.fours), x = num(db?.sixes ?? old?.sixes ?? stats?.sixes);
+          if (fallback || f !== null || x !== null) boundaries[i] = { fours: f ?? fallback?.fours ?? 0, sixes: x ?? fallback?.sixes ?? 0 };
+        }
+      }
+      const boundaryLine = i => boundaries[i] ? `${i === 1 ? "1ST" : "2ND"} INN BOUNDARIES: ${boundaries[i].fours + boundaries[i].sixes} (4s: ${boundaries[i].fours} | 6s: ${boundaries[i].sixes})` : "";
+
+      const FX_COLORS = { four: ["#60a5fa", "#ffffff", "#93c5fd", "#38bdf8"], six: ["#fde047", "#f59e0b", "#ffffff", "#f472b6", "#a78bfa"], wicket: ["#f43f5e", "#ffffff", "#fb7185", "#111111"], nb: ["#c4b5fd", "#ffffff"], free: ["#86efac", "#ffffff"] };
+      const SCREEN_COLORS = { four: "#2563eb", six: "#f59e0b", wicket: "#dc2626", nb: "#7c3aed", free: "#16a34a" };
+
+      let flashTimer = 0;
+      function stopFlash() { clearTimeout(flashTimer); $("flash").hidden = true; $("flash").replaceChildren(); }
+      function screenPulse(kind) { const el = $("screenFx"); el.style.setProperty("--sfx", SCREEN_COLORS[kind] || "#fff"); el.classList.remove("go"); void el.offsetWidth; el.classList.add("go"); }
+
+      function playFx(item) {
+        const fx = $("flash"); fx.className = "fx-" + item.k;
+        const rays = make("div", "fx-rays"), ring = make("div", "fx-ring"), ring2 = make("div", "fx-ring r2"), shine = make("div", "fx-shine"), wrap = make("div", "fx-wrap");
+        const txt = make("div", "fx-text"), sub = make("div", "fx-sub");
+        [...item.t].forEach((c, i) => { const s = make("span", "ch"); s.textContent = c === " " ? "\u00a0" : c; s.style.setProperty("--d", i); txt.append(s); });
+        sub.textContent = item.sub || ""; wrap.append(txt, sub);
+        const parts = make("div", "fx-parts"), cols = FX_COLORS[item.k] || ["#fff"], n = item.k === "six" ? 36 : item.k === "four" ? 24 : item.k === "wicket" ? 22 : 10;
+        for (let i = 0; i < n; i++) {
+          const p = make("span", "pt"), a = Math.random() * Math.PI * 2, d = 140 + Math.random() * 440;
+          p.style.cssText = `--x:${(Math.cos(a) * d).toFixed(0)}px;--y:${(Math.sin(a) * d * .3).toFixed(0)}px;--r:${(Math.random() * 720 - 360) | 0}deg;--s:${(.5 + Math.random()).toFixed(2)};--c:${cols[i % cols.length]};--dl:${(Math.random() * .3).toFixed(2)}s`;
+          parts.append(p);
+        }
+        fx.replaceChildren(rays, ring, ring2, parts, shine, wrap); fx.hidden = true; void fx.offsetWidth; fx.hidden = false;
+        if (item.k === "six" || item.k === "wicket" || item.k === "four") screenPulse(item.k);
+        if (item.k === "wicket") { const st = document.querySelector(".board-stack"); st.classList.remove("shake"); void st.offsetWidth; st.classList.add("shake"); }
+      }
+
+      function flashSeries(items) { stopFlash(); let i = 0; const next = () => { if (i >= items.length) { stopFlash(); return; } const it = items[i++]; playFx(it); flashTimer = setTimeout(next, it.ms); }; next(); }
+
+      function announceBall(b, history, s, inn, prevState) {
+        const items = [], messages = [];
+        if (noBall(b)) { items.push({ k: "nb", t: "NO BALL", sub: "EXTRA RUN", ms: 1700 }); messages.push("NO-BALL"); }
+        const r = boundary(b);
+        if (r) {
+          const total = boundaries[inn] || { fours: 0, sixes: 0 };
+          items.push(r === 6 ? { k: "six", t: "SIX!", sub: "MAXIMUM", ms: 3000 } : { k: "four", t: "FOUR!", sub: "BOUNDARY", ms: 2500 });
+          messages.push(`${r === 6 ? "SIX" : "FOUR"}! • 4s: ${total.fours} | 6s: ${total.sixes}`);
+          triggerBoundaryBanner(s, r, prevState);
+        }
+        if (wicket(b)) {
+          hideBoundaryBanner();
+          const lw = s.lastWicket, prevStriker = prevState?.striker, outName = upper(lw?.name || prevStriker || "");
+          items.push({ k: "wicket", t: "WICKET", sub: outName ? `${outName} OUT` : "OUT!", ms: 2900 });
+          messages.push(lw?.name ? `OUT: ${lw.name} — ${count(lw.r)} (${count(lw.b)})` : prevStriker ? `OUT: ${prevStriker}` : "WICKET");
+          let streak = 0; for (let j = history.length - 1; j >= 0 && wicket(history[j]) && legal(history[j]); j--) streak++;
+          if (streak === 2) messages.push("HAT-TRICK BALL");
+          if (streak === 3) { messages.push("HAT-TRICK!"); items.push({ k: "six", t: "HAT-TRICK!", sub: "HISTORIC", ms: 3000 }); }
+          triggerOutAnimation(s, b, history, prevState);
+        }
+        if (noBall(b)) { items.push({ k: "free", t: "FREE HIT", sub: "NEXT BALL", ms: 1800 }); messages.push("FREE HIT"); }
+        if (!items.length) return;
+        flashSeries(items); urgent.push(...messages); if (!showingUrgent) tick();
+      }
+
+      let summaryDismissed = false;
+      $("closeSummary").onclick = () => { summaryDismissed = true; $("matchSummary").hidden = true; };
+      function summaryRows(id, data, format) {
+        const frag = document.createDocumentFragment();
+        for (const item of data.slice(0, 11)) { const row = make("div", "ms-entry"), left = make("span"), right = make("b"); left.textContent = upper(item.name); right.textContent = format(item); row.append(left, right); frag.append(row); }
+        $(id).replaceChildren(frag);
+      }
+      function renderSummary(s, score, overs) {
+        image("summaryImage", s.summaryImage);
+        const m = s.matchSummary || {}, visible = s.summaryVisible === true || s.showSummary === true || m.visible === true;
+        if (!visible) summaryDismissed = false;
+        $("matchSummary").hidden = !visible || summaryDismissed;
+        if ($("matchSummary").hidden) return;
+        text("msTournament", s.tournamentName || m.tournamentName || "MOISHAPUR PREMIER LEAGUE 2026");
+        text("msTitle", m.title || "MATCH SUMMARY"); text("msTeam", upper(s.batTeam || m.batTeam || "BATTING"));
+        text("msScore", s.totalDisplay || score); text("msOvers", s.oversText || `OVERS ${s.oversDisplay || overs}`);
+        text("msFooter", m.footer || s.footerText || "LIVE FROM MOISHAPUR");
+        let bats = values(s.battingList ?? m.battingList); if (!bats.length) bats = [s.p1, s.p2].filter(Boolean);
+        let bowls = values(s.bowlersSummary ?? m.bowlersSummary); if (!bowls.length) bowls = entries(s.bowlers).map(([name, b]) => ({ ...b, name: b.name || name, o: ov(b.b) }));
+        summaryRows("msBats", bats, b => `${count(b.r ?? b.runs)} (${count(b.b ?? b.balls)})`);
+        summaryRows("msBowls", bowls, b => `${count(b.w)}-${count(b.r)} (${b.o ?? ov(b.b)})`);
+      }
+
+      let previous = null, latestState = {};
+      function render(s) {
+        latestState = s || {};
+        syncThemeMenuVisibility(s);
+        syncBroadcastLogos(s);
+
+        const bat = upper(s.batTeam || "TEAM A"), field = upper(s.fieldTeam || "TEAM B");
+        const inn = s.isFirstInnings != null ? (["false","0"].includes(String(s.isFirstInnings).toLowerCase()) ? 2 : 1) : (Number(s.innings) === 2 ? 2 : 1);
+        const matchId = str(s.matchId ?? s.matchKey), runs = count(s.total), wickets = count(s.wickets);
+        const limit = count(s.maxOvers ?? s.totalOvers, 20) || 20, cb = str(s.currentBowler, "BOWLER"), bd = s.bowlers?.[cb] || {};
+        const histories = new Map(entries(s.bowlers).map(([key, b]) => [key, values(b.h)]));
+        bowlerHistory = histories.get(cb) || [];
+        explicitOver = s.currentOverBalls && typeof s.currentOverBalls === "object" ? values(s.currentOverBalls) : null;
+        let fallbackBalls = 0; for (const [name, b] of entries(s.bowlers)) fallbackBalls += count(b.b, histories.get(name).filter(legal).length);
+        const balls = count(s.legalBalls ?? s.balls, fallbackBalls);
+        const firstTotal = num(s.firstInningsTotal), setTarget = num(s.target);
+        const target = inn !== 2 ? null : setTarget > 0 ? setTarget : firstTotal !== null ? firstTotal + 1 : null;
+        const result = matchResult(s, inn, target, runs, wickets, balls, limit, bat, field);
+
+        const fresh = !previous || previous.matchId !== matchId || (previous.inn === 2 && inn === 1) || (previous.finished && inn === 1 && !runs && !balls && !result);
+        const changedInnings = fresh || previous.inn !== inn;
+        if (fresh || changedInnings) batterBoundaries = new Map();
+        if (fresh) { boundaries = { 1: null, 2: null }; summaryDismissed = false; lastOutKey = ""; }
+        if (changedInnings) { stopFlash(); hideBoundaryBanner(); }
+        syncBoundaries(s, inn, histories.values());
+        trackBatters(s, changedInnings ? null : previous);
+
+        requestedScale = Math.max(.05, num(s.scoreScale, 1));
+        widthScale = Math.max(.2, num(s.scoreWidthScale, 1));
+        heightScale = Math.max(.2, num(s.scoreHeightScale, 1));
+        board.style.setProperty("--bottom", `${Math.max(0, num(s.scoreBottom, 12))}px`);
+        for (const [key, variable, fallback] of [["camZoom","--cam-zoom",1],["brightness","--cam-bright",1.05],["contrast","--cam-contrast",1.1],["saturation","--cam-sat",1.2]]) {
+          document.documentElement.style.setProperty(variable, Math.max(0, num(s[key], fallback)));
+        }
+
+        const micMuted = Boolean(s.micMuted || s.micPermissionOff);
+        $("liveMicOffBadge").classList.toggle("active", micMuted);
+
+        const strike = str(s.striker ?? s.strikerId).toLowerCase();
+        const p2Strike = s.p2?.isStriker === true || s.p2?.onStrike === true || ["p2","2"].includes(strike) || (strike && strike === str(s.p2?.name).toLowerCase());
+        for (const i of [1, 2]) {
+          const p = s["p" + i] || {};
+          text(`p${i}Name`, upper(p.name || `P${i}`)); text(`p${i}r`, count(p.r ?? p.runs)); text(`p${i}b`, count(p.b ?? p.balls));
+          $(`p${i}Row`).classList.toggle("on-strike", i === 2 ? !!p2Strike : !p2Strike);
+        }
+
+        image("team1Logo", s.team1Img); image("team2Logo", s.team2Img); image("batFlag", s.batTeamImg || s.team1Img); image("fieldFlag", s.fieldTeamImg || s.team2Img);
+        const words = bat.split(/\s+/), short = str(s.batTeamShort) || (words.length === 1 ? bat.slice(0,3) : words.map(w => w[0]).join("").slice(0,3)), score = `${runs}-${wickets}`;
+        text("matchType", s.matchType || "LIVE MATCH"); text("teamVs", `${bat} v ${field}`); text("teamShort", upper(short)); text("score", score); text("overs", ov(balls)); text("limit", limit);
+        text("bwlName", upper(cb)); text("bwlPrimary", `${count(bd.r)}-${count(bd.w)}`); text("bwlModern", `${count(bd.w)}-${count(bd.r)}`); text("bwlOvers", ov(count(bd.b, bowlerHistory.filter(legal).length)));
+
+        const headline = result || (inn === 1 ? "1ST INNINGS" : target !== null ? `2ND INNINGS • TARGET ${target}` : "2ND INNINGS");
+        text("inningsLine", result || (inn === 1 ? "1st Innings" : target !== null ? `Target: ${target}` : "2nd Innings"));
+        const need = target !== null && !result ? `NEED ${Math.max(0, target - runs)} RUNS FROM ${Math.max(0, limit * 6 - balls)} BALLS` : "";
+        const contact = `CONTACT FOR LIVE: ${str(s.contact, "01637910643")}`, lw = s.lastWicket;
+        const extras = [need, ...[s.matchStatus, s.matchStatuses, s.adminStatuses, s.customMessage1, s.customMessage2].flatMap(adminMessages), tossText(s), boundaryLine(inn), inn === 2 ? boundaryLine(1) : "", lw?.name ? `LAST OUT: ${lw.name} — ${count(lw.r)} (${count(lw.b)})` : "", num(s.lastOverRuns) !== null ? `LAST OVER: ${s.lastOverRuns} RUNS` : "", str(s.tournamentName), str(s.matchType)].filter(Boolean);
+        primaryMessages = [...new Set([contact, result, ...extras].filter(Boolean))];
+        modernMessages = [...new Set([headline, ...extras, contact].flatMap(pages))];
+
+        syncThemes(s); refreshMessages(changedInnings || (!!result && !previous?.finished)); drawDots(); resizeBoard(); renderSummary(s, score, ov(balls));
+
+        if (!fresh && previous && wickets > previous.wickets && lw?.name) triggerOutAnimation(s, null, bowlerHistory, previous);
+        const lengths = new Map([...histories].map(([name, h]) => [name, h.length])), last = bowlerHistory[bowlerHistory.length - 1], lastSig = JSON.stringify(last ?? null);
+        if (!changedInnings && last != null) {
+          const oldLength = previous.lengths.get(cb) || 0, appended = bowlerHistory.length > oldLength;
+          const rolling = cb === previous.cb && bowlerHistory.length === oldLength && (balls > previous.balls || (lastSig !== previous.lastSig && (runs > previous.runs || wickets > previous.wickets)));
+          if (appended || rolling) announceBall(last, bowlerHistory, s, inn, previous);
+        }
+        previous = { matchId, inn, balls, runs, wickets, cb, lengths, lastSig, finished: !!result, striker: str((p2Strike ? s.p2 : s.p1)?.name), p1Obj: s.p1 ? { ...s.p1 } : null, p2Obj: s.p2 ? { ...s.p2 } : null };
+      }
+
+      buildMenu(); syncBroadcastLogos({}); applyTheme(true); syncFsBtnLabel();
+
+      const CAM_PERM_KEY = "jubu_cam_granted_v1";
+      const CAM_DEV_KEY = "jubu_cam_device_v1";
+      let cameraStream = null;
+
+      async function getCameraPermissionState() {
+        try {
+          if (navigator.permissions?.query) {
+            const st = await navigator.permissions.query({ name: "camera" });
+            return st?.state || "unknown";
+          }
+        } catch (_) {}
+        return "unknown";
+      }
+
+      async function startCamera() {
+        if (cameraStream && cameraStream.active) return;
+        if (!navigator.mediaDevices?.getUserMedia) return;
+
+        const permState = await getCameraPermissionState();
+        let savedDeviceId = "";
+        try { savedDeviceId = localStorage.getItem(CAM_DEV_KEY) || ""; } catch (_) {}
+
+        const constraintsList = [];
+        if (permState === "granted" && savedDeviceId) {
+          constraintsList.push({
+            audio: false,
+            video: { deviceId: { exact: savedDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+          });
+        }
+        constraintsList.push({
+          audio: false,
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        });
+
+        for (const constraints of constraintsList) {
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia(constraints);
+            cameraStream = stream;
+            const vid = $("camera");
+            vid.srcObject = stream;
+            await vid.play().catch(() => {});
+            try {
+              localStorage.setItem(CAM_PERM_KEY, "1");
+              const track = stream.getVideoTracks()[0];
+              const settings = track?.getSettings?.();
+              if (settings?.deviceId) localStorage.setItem(CAM_DEV_KEY, settings.deviceId);
+            } catch (_) {}
+            return;
+          } catch (err) {
+            console.warn("Camera attempt failed:", err.message);
+          }
+        }
+      }
+
+      window.addEventListener("load", () => {
+        startCamera();
+        if (location.protocol === "https:" && "serviceWorker" in navigator) {
+          const swCode = `self.addEventListener("install",e=>self.skipWaiting());self.addEventListener("activate",e=>e.waitUntil(self.clients.claim()));`;
+          const blob = new Blob([swCode], { type: "application/javascript" });
+          const swUrl = URL.createObjectURL(blob);
+          navigator.serviceWorker.register(swUrl).catch(() => {}).finally(() => setTimeout(() => URL.revokeObjectURL(swUrl), 5000));
+        }
+      });
+
+      if (demo) {
+        const flag = body => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 24">${body}</svg>`);
+        render({
+          activeTheme: urlTheme && builtIn.has(urlTheme) ? urlTheme : "modern",
+          matchType: "T20 INTERNATIONAL", batTeam: "BANGLADESH", batTeamShort: "BAN", fieldTeam: "INDIA",
+          team1Img: flag('<rect width="36" height="24" fill="#006a4e"/><circle cx="16" cy="12" r="7" fill="#f42a41"/>'),
+          team2Img: flag('<path fill="#ff9933" d="M0 0h36v8H0z"/><path fill="white" d="M0 8h36v8H0z"/><path fill="#138808" d="M0 16h36v8H0z"/><circle cx="18" cy="12" r="3" fill="none" stroke="#173875"/>'),
+          total: 78, wickets: 2, balls: 52, maxOvers: 20, isFirstInnings: true,
+          p1: { name: "Litton Das", r: 42, b: 29 }, p2: { name: "Towhid Hridoy", r: 24, b: 16 },
+          currentBowler: "H. Pandya", bowlers: { "H. Pandya": { w: 1, r: 18, b: 16, h: [1,0,4,1] } },
+          lastWicket: { name: "Najmul Shanto", r: 11, b: 7, fours: 2, sixes: 0 }
+        });
+        text("connectionNote", "ডেমো মোড — লাইভ ডেটা নয়");
+      } else {
+        try {
+          if (!window.firebase) throw new Error("Firebase SDK লোড হয়নি");
+          if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+          const liveRef = firebase.database().ref("liveMatch");
+          liveRef.on("value", snap => {
+            const s = snap.val(); render(s || {});
+            text("connectionNote", s ? "লাইভ স্কোর সংযুক্ত" : "liveMatch-এ এখনও ডেটা নেই");
+          }, err => { text("connectionNote", "ডেটা পড়া যায়নি — Firebase অনুমতি দেখুন"); console.error("Firebase read:", err); });
+
+          liveRef.child("uiColors").on("value", snap => {
+            const colors = snap.val() || {};
+            latestUiColors = colors;
+            applyActiveThemeColors(themes.get(activeId) || builtIn.get("modern"), colors);
+            render(Object.assign({}, latestState, { uiColors: colors }));
+          });
+        } catch (err) { text("connectionNote", "Firebase সংযোগ পাওয়া যায়নি"); console.error(err); }
+      }
+    })();
+  </script>
+</body>
+</html>
